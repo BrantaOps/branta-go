@@ -70,7 +70,7 @@ payment := branta.NewPaymentBuilder().
     Build()
 ```
 
-`SetChildPlatform` and `Payment.ChildPlatform` are the deprecated old names. They still work: `SetChildPlatform` calls `SetBrand`, and a `ChildPlatform` set directly is sent as `brand`. Parsed payments set both `Brand` and `ChildPlatform`. This needs a Branta server that accepts `brand`.
+`SetChildPlatform` and `Payment.ChildPlatform` are the deprecated old names. They still work: `SetChildPlatform` calls `SetBrand`, and a `ChildPlatform` set directly is sent as `brand`. Parsed payments set both `Brand` and `ChildPlatform`.
 
 ### HMAC signing
 
