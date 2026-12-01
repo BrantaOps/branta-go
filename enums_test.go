@@ -102,6 +102,49 @@ func TestEVMTokenTypeSelectsByChainIDAndContract(t *testing.T) {
 	}
 }
 
+func TestSolanaTokenRailsAreOneMintPerType(t *testing.T) {
+	mints := map[string]bool{}
+	types := map[DestinationType]bool{}
+	for _, rail := range solanaTokenRails {
+		mints[rail.mint] = true
+		types[rail.destType] = true
+	}
+	if len(solanaTokenRails) != 2 || len(mints) != 2 || len(types) != 2 {
+		t.Fatalf("rails=%d mints=%d types=%d", len(solanaTokenRails), len(mints), len(types))
+	}
+	if !types[UsdcSolana] || !types[UsdtSolana] {
+		t.Fatalf("%v", types)
+	}
+}
+
+func TestSolanaTokenTypeSelectsByExactMint(t *testing.T) {
+	const usdc = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+	const usdt = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"
+	if got, ok := solanaTokenType(usdc); !ok || got != UsdcSolana {
+		t.Fatal(got, ok)
+	}
+	if got, ok := solanaTokenType(usdt); !ok || got != UsdtSolana {
+		t.Fatal(got, ok)
+	}
+	// Base58 is case-sensitive, unlike an EVM contract.
+	for _, mint := range []string{strings.ToLower(usdc), strings.ToUpper(usdt), "", "So11111111111111111111111111111111111111112"} {
+		if _, ok := solanaTokenType(mint); ok {
+			t.Fatal(mint)
+		}
+	}
+}
+
+func TestIsSolanaTypeIsOnlyTheSolanaRails(t *testing.T) {
+	if !isSolanaType(UsdcSolana) || !isSolanaType(UsdtSolana) {
+		t.Fatal("solana")
+	}
+	for _, other := range []DestinationType{BitcoinAddress, UsdtTron, UsdtTon, UsdcBase, Bolt11, ""} {
+		if isSolanaType(other) {
+			t.Fatal(other)
+		}
+	}
+}
+
 func TestIsSecretKeyAddressTypeCoversBitcoinEVMRailsAndPostOnlyTypes(t *testing.T) {
 	if !isSecretKeyAddressType(BitcoinAddress) {
 		t.Fatal("bitcoin")
@@ -111,8 +154,13 @@ func TestIsSecretKeyAddressTypeCoversBitcoinEVMRailsAndPostOnlyTypes(t *testing.
 			t.Fatal(rail.destType)
 		}
 	}
-	// Tron, TON, and Solana still encrypt on AddPayment. They have no verify URI.
-	for _, postOnly := range []DestinationType{UsdtTron, UsdtTon, UsdtSolana, UsdcSolana} {
+	for _, rail := range solanaTokenRails {
+		if !isSecretKeyAddressType(rail.destType) {
+			t.Fatal(rail.destType)
+		}
+	}
+	// Tron and TON still encrypt on AddPayment. They have no verify URI.
+	for _, postOnly := range []DestinationType{UsdtTron, UsdtTon} {
 		if !isSecretKeyAddressType(postOnly) {
 			t.Fatal(postOnly)
 		}

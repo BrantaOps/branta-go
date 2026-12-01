@@ -83,9 +83,43 @@ func evmTokenType(chainID int64, contract string) (DestinationType, bool) {
 	return "", false
 }
 
+// solanaTokenRail is a Solana Pay `solana:<recipient>?spl-token=<mint>` rail.
+// Unexported, like evmTokenRail.
+type solanaTokenRail struct {
+	mint     string // base58, so lookup is case-sensitive
+	destType DestinationType
+}
+
+// solanaTokenRails maps an spl-token mint to one destination type.
+var solanaTokenRails = []solanaTokenRail{
+	{"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", UsdcSolana},
+	{"Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", UsdtSolana},
+}
+
+// solanaTokenType returns the destination type for an spl-token mint. The match is exact.
+func solanaTokenType(mint string) (DestinationType, bool) {
+	for _, rail := range solanaTokenRails {
+		if rail.mint == mint {
+			return rail.destType, true
+		}
+	}
+	return "", false
+}
+
+// isSolanaType reports whether t is a Solana rail. Solana addresses are
+// case-sensitive base58.
+func isSolanaType(t DestinationType) bool {
+	for _, rail := range solanaTokenRails {
+		if rail.destType == t {
+			return true
+		}
+	}
+	return false
+}
+
 // uuidSecretDestinationTypes are the address rails AddPayment encrypts with one
-// UUID secret. Tron, TON, and Solana are included because AddPayment still
-// encrypts them. They have no verify URI.
+// UUID secret. Tron and TON are included so POST still works. They have no
+// verify URI.
 var uuidSecretDestinationTypes = func() map[DestinationType]struct{} {
 	set := map[DestinationType]struct{}{
 		BitcoinAddress: {},

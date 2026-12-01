@@ -51,7 +51,12 @@ func NewBrantaServiceWithDeps(
 	}
 }
 
-func addressesMatch(a, b string) bool {
+func addressesMatch(a, b string, caseSensitive bool) bool {
+	// Solana addresses are base58, so compare them exactly. Skip the bech32 and
+	// 0x folds: a base58 address can begin with "bc1".
+	if caseSensitive {
+		return a == b
+	}
 	isBech32 := func(v string) bool {
 		lower := strings.ToLower(v)
 		return strings.HasPrefix(lower, "bc1") || strings.HasPrefix(lower, "tb1") || strings.HasPrefix(lower, "bcrt1")
@@ -77,7 +82,7 @@ func uniformOnChainAddress(parser QRParser) (string, error) {
 			first = d.Value
 			continue
 		}
-		if !addressesMatch(first, d.Value) {
+		if !addressesMatch(first, d.Value, isSolanaType(d.Type)) {
 			return "", errTampered
 		}
 	}
@@ -397,7 +402,7 @@ func (s *BrantaService) decryptDestinations(
 		}
 		decryptedExpectedRail = true
 		// A sibling destination of the same type with a different address stays encrypted.
-		if expectedOnChainAddress != "" && !addressesMatch(plaintext, expectedOnChainAddress) {
+		if expectedOnChainAddress != "" && !addressesMatch(plaintext, expectedOnChainAddress, isSolanaType(payment.Destinations[i].Type)) {
 			continue
 		}
 		if expectedOnChainAddress != "" {

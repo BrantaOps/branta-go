@@ -169,7 +169,7 @@ func TestStagingEVMRailsRoundTripThroughERC681(t *testing.T) {
 	}
 }
 
-func TestStagingTronTonAndSolanaStillEncryptOnAddPayment(t *testing.T) {
+func TestStagingTronAndTonStillEncryptOnAddPayment(t *testing.T) {
 	skipLiveWrite(t)
 	svc := service(branta.Staging)
 	ctx := context.Background()
@@ -180,8 +180,6 @@ func TestStagingTronTonAndSolanaStillEncryptOnAddPayment(t *testing.T) {
 	}{
 		{branta.UsdtTron, "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"},
 		{branta.UsdtTon, "EQDtFpEwcFAEcRe5mLVh2N6C0y-_tur3BYOM93pEZPw390by"},
-		{branta.UsdtSolana, "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"},
-		{branta.UsdcSolana, "7EqQdEULxWcraVx3mXKFjc84LhCkMGZCkRuDofycyinf"},
 	}
 	for _, tc := range cases {
 		tc := tc
@@ -200,6 +198,123 @@ func TestStagingTronTonAndSolanaStillEncryptOnAddPayment(t *testing.T) {
 				t.Fatalf("%+v %v", bare, err)
 			}
 		})
+	}
+}
+
+// liveSolanaRail is one Solana Pay stablecoin rail, listed independently of the
+// SDK's internal table so a wrong mint in the SDK fails here.
+type liveSolanaRail struct {
+	destType branta.DestinationType
+	mint     string
+	address  string
+}
+
+var liveSolanaRails = []liveSolanaRail{
+	{branta.UsdcSolana, "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "7EqQdEULxWcraVx3mXKFjc84LhCkMGZCkRuDofycyinf"},
+	{branta.UsdtSolana, "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", "DcMXDhhFJnoutz8oisA9XKUZRAarDVDqtpGjAcjxcQYL"},
+}
+
+const liveSwappedSolana = "H7yyW3Sf7DMRwpovc3DaAsJrkrZ7qxthwdxi45V1EgvA"
+
+func liveSolanaRailFor(t *testing.T, destType branta.DestinationType) liveSolanaRail {
+	t.Helper()
+	for _, rail := range liveSolanaRails {
+		if rail.destType == destType {
+			return rail
+		}
+	}
+	t.Fatalf("no live solana rail for %s", destType)
+	return liveSolanaRail{}
+}
+
+// solanaURI is the Solana Pay transfer URI a wallet would show for one rail.
+func solanaURI(t *testing.T, destType branta.DestinationType, recipient, encrypted, secret string) string {
+	t.Helper()
+	rail := liveSolanaRailFor(t, destType)
+	q := url.Values{}
+	q.Set("branta_id", encrypted)
+	q.Set("branta_secret", secret)
+	return "solana:" + recipient + "?spl-token=" + rail.mint + "&amount=1&" + q.Encode()
+}
+
+func TestStagingSolanaRailsRoundTripThroughSolanaPay(t *testing.T) {
+	skipLiveWrite(t)
+	svc := service(branta.Staging)
+	ctx := context.Background()
+
+	for _, rail := range liveSolanaRails {
+		rail := rail
+		t.Run(string(rail.destType), func(t *testing.T) {
+			added, err := svc.AddPayment(ctx, branta.NewPaymentBuilder().
+				AddDestination(rail.address, rail.destType).SetTTL(180).Build(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			encrypted := added.Payment.Destinations[0].Value
+			if added.Payment.Destinations[0].Type != rail.destType || encrypted == rail.address {
+				t.Fatalf("%+v", added.Payment.Destinations[0])
+			}
+
+			match, err := svc.Verify(ctx, solanaURI(t, rail.destType, rail.address, encrypted, added.Secret), nil)
+			if err != nil || match.Status != branta.VerifyMatch ||
+				len(match.MatchedDestinations) != 1 || match.MatchedDestinations[0].Type != rail.destType ||
+				match.MatchedDestinations[0].Value != rail.address {
+				t.Fatalf("%+v %v", match, err)
+			}
+
+			tampered, err := svc.Verify(ctx, solanaURI(t, rail.destType, liveSwappedSolana, encrypted, added.Secret), nil)
+			if err != nil || tampered.Status != branta.VerifyTampered {
+				t.Fatalf("swapped: %+v %v", tampered, err)
+			}
+
+			bare, err := svc.Verify(ctx, rail.address, nil)
+			if err != nil || bare.Status != branta.VerifyUnknown {
+				t.Fatalf("bare: %+v %v", bare, err)
+			}
+
+			noBranta, err := svc.Verify(ctx, "solana:"+rail.address+"?spl-token="+rail.mint+"&amount=1", nil)
+			if err != nil || noBranta.Status != branta.VerifyUnknown {
+				t.Fatalf("no params: %+v %v", noBranta, err)
+			}
+		})
+	}
+}
+
+func TestStagingADualSolanaTokenPaymentBindsOnlyTheScannedToken(t *testing.T) {
+	skipLiveWrite(t)
+	svc := service(branta.Staging)
+	ctx := context.Background()
+	usdc := liveSolanaRailFor(t, branta.UsdcSolana).address
+	usdt := liveSolanaRailFor(t, branta.UsdtSolana).address
+
+	added, err := svc.AddPayment(ctx, branta.NewPaymentBuilder().
+		AddDestination(usdc, branta.UsdcSolana).
+		AddDestination(usdt, branta.UsdtSolana).
+		SetTTL(180).Build(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var encUsdc string
+	for _, d := range added.Payment.Destinations {
+		if d.Type == branta.UsdcSolana {
+			encUsdc = d.Value
+		}
+	}
+
+	match, err := svc.Verify(ctx, solanaURI(t, branta.UsdcSolana, usdc, encUsdc, added.Secret), nil)
+	if err != nil || match.Status != branta.VerifyMatch ||
+		len(match.MatchedDestinations) != 1 || match.MatchedDestinations[0].Type != branta.UsdcSolana {
+		t.Fatalf("%+v %v", match, err)
+	}
+	for _, d := range match.Payments[0].Destinations {
+		if d.Type == branta.UsdtSolana && !d.IsEncrypted {
+			t.Fatalf("usdt should stay encrypted: %+v", d)
+		}
+	}
+
+	swapped, err := svc.Verify(ctx, solanaURI(t, branta.UsdcSolana, liveSwappedSolana, encUsdc, added.Secret), nil)
+	if err != nil || swapped.Status != branta.VerifyTampered {
+		t.Fatalf("swapped: %+v %v", swapped, err)
 	}
 }
 

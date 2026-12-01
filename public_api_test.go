@@ -30,6 +30,10 @@ func TestFamilyHelpersAreUnexported(t *testing.T) {
 		"EVMTokenRail":                true,
 		"EvmTokenType":                true,
 		"EVMTokenType":                true,
+		"SolanaTokenRails":            true,
+		"SolanaTokenRail":             true,
+		"SolanaTokenType":             true,
+		"IsSolanaType":                true,
 	}
 
 	fset := token.NewFileSet()
