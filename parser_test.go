@@ -459,6 +459,163 @@ func TestUnparseableAuthorityIsAnUntypedDestination(t *testing.T) {
 	}
 }
 
+const (
+	solanaUsdcMint  = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+	solanaUsdtMint  = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"
+	solanaRecipient = "DcMXDhhFJnoutz8oisA9XKUZRAarDVDqtpGjAcjxcQYL"
+)
+
+func TestSolanaPayTransferBindsTheRecipientAndOneToken(t *testing.T) {
+	for _, tc := range []struct {
+		mint     string
+		destType DestinationType
+	}{{solanaUsdcMint, UsdcSolana}, {solanaUsdtMint, UsdtSolana}} {
+		p := NewQRParser("solana:" + solanaRecipient + "?spl-token=" + tc.mint +
+			"&amount=1.5&branta_id=abc%2Bdef%3D&branta_secret=1234")
+		dest, ok := p.Destination()
+		if !ok || dest != solanaRecipient {
+			t.Fatal(dest)
+		}
+		if p.DestinationType() != tc.destType || len(p.Destinations) != 1 || !p.Destinations[0].SecretKey {
+			t.Fatalf("%s: %+v", tc.destType, p.Destinations)
+		}
+		if len(p.ExpectedSecretKeyTypes) != 1 || p.ExpectedSecretKeyTypes[0] != tc.destType {
+			t.Fatalf("%v", p.ExpectedSecretKeyTypes)
+		}
+		if p.OnChainEncryptionText != "abc+def=" || p.OnChainEncryptionSecret != "1234" || p.HasUnverifiableInstruction {
+			t.Fatalf("%+v", p)
+		}
+	}
+}
+
+func TestEverySolanaRailBindsTheRecipientAndOneType(t *testing.T) {
+	for _, rail := range solanaTokenRails {
+		p := NewQRParser("solana:" + solanaRecipient + "?spl-token=" + rail.mint + "&branta_id=a&branta_secret=b")
+		dest, _ := p.Destination()
+		if dest != solanaRecipient || p.DestinationType() != rail.destType ||
+			len(p.ExpectedSecretKeyTypes) != 1 || p.ExpectedSecretKeyTypes[0] != rail.destType {
+			t.Fatalf("%s: %+v", rail.destType, p)
+		}
+	}
+}
+
+func TestSolanaPayAmountIsNotPartOfTheBinding(t *testing.T) {
+	for _, amount := range []string{"1", "0.000001", "999999999999999999999"} {
+		p := NewQRParser("solana:" + solanaRecipient + "?spl-token=" + solanaUsdcMint + "&amount=" + amount)
+		dest, _ := p.Destination()
+		if dest != solanaRecipient || p.DestinationType() != UsdcSolana || len(p.Destinations) != 1 {
+			t.Fatalf("%s: %+v", amount, p)
+		}
+	}
+}
+
+func TestSolanaPaySchemeAndKeysAreCaseInsensitiveButValuesAreNot(t *testing.T) {
+	for _, qr := range []string{
+		"SOLANA:" + solanaRecipient + "?spl-token=" + solanaUsdcMint + "&branta_id=Abc&branta_secret=Sec",
+		"Solana:" + solanaRecipient + "?SPL-TOKEN=" + solanaUsdcMint + "&Branta_Id=Abc&BRANTA_SECRET=Sec",
+	} {
+		p := NewQRParser(qr)
+		if p.DestinationType() != UsdcSolana || p.OnChainEncryptionText != "Abc" || p.OnChainEncryptionSecret != "Sec" {
+			t.Fatalf("%s: %+v", qr, p)
+		}
+	}
+}
+
+func TestSolanaPayFirstRepeatedKeyWins(t *testing.T) {
+	p := NewQRParser("solana:" + solanaRecipient + "?spl-token=" + solanaUsdtMint + "&spl-token=" + solanaUsdcMint +
+		"&branta_id=first&branta_id=second&SPL-TOKEN=" + solanaUsdcMint)
+	if p.DestinationType() != UsdtSolana || p.OnChainEncryptionText != "first" {
+		t.Fatalf("%+v", p)
+	}
+	// An unlisted first mint is not rescued by a listed second one.
+	p = NewQRParser("solana:" + solanaRecipient + "?spl-token=So11111111111111111111111111111111111111112&spl-token=" +
+		solanaUsdcMint + "&branta_id=a&branta_secret=b")
+	if p.DestinationType() != "" || p.OnChainEncryptionText != "" {
+		t.Fatalf("%+v", p)
+	}
+}
+
+func TestSolanaPayParamsInTheFragmentAreNotRead(t *testing.T) {
+	p := NewQRParser("solana:" + solanaRecipient + "?spl-token=" + solanaUsdcMint + "#&branta_id=abc&branta_secret=1234")
+	if p.DestinationType() != UsdcSolana || p.OnChainEncryptionText != "" {
+		t.Fatalf("%+v", p)
+	}
+	// A "?" inside the fragment is not a query, and "#" ends the recipient.
+	p = NewQRParser("solana:" + solanaRecipient + "#x?spl-token=" + solanaUsdcMint + "&branta_id=a&branta_secret=b")
+	if p.DestinationType() != "" || p.OnChainEncryptionText != "" || len(p.ExpectedSecretKeyTypes) != 0 {
+		t.Fatalf("%+v", p)
+	}
+	p = NewQRParser("solana:" + solanaRecipient + "?spl-token=" + solanaUsdcMint + "&branta_id=a&branta_secret=b#spl-token=x")
+	if p.DestinationType() != UsdcSolana || p.OnChainEncryptionText != "a" || p.OnChainEncryptionSecret != "b" {
+		t.Fatalf("%+v", p)
+	}
+}
+
+func TestSolanaPayFormsThatBindNothing(t *testing.T) {
+	tail := "&amount=1&branta_id=abc&branta_secret=1234"
+	forms := []string{
+		// Native SOL has no spl-token.
+		"solana:" + solanaRecipient + "?amount=1&branta_id=abc&branta_secret=1234",
+		"solana:" + solanaRecipient + "?spl-token=" + tail,
+		// Unlisted mint (wrapped SOL), and a listed mint in the wrong case.
+		"solana:" + solanaRecipient + "?spl-token=So11111111111111111111111111111111111111112" + tail,
+		"solana:" + solanaRecipient + "?spl-token=" + strings.ToLower(solanaUsdcMint) + tail,
+		"solana:" + solanaRecipient + "?spl-token=" + strings.ToUpper(solanaUsdtMint) + tail,
+		// Transaction-request URL.
+		"solana:https://example.com/pay?spl-token=" + solanaUsdcMint + tail,
+		"solana:https%3A%2F%2Fexample.com%2Fpay?spl-token=" + solanaUsdcMint + tail,
+		// No or empty recipient.
+		"solana:?spl-token=" + solanaUsdcMint + tail,
+		"solana:",
+		// A leading slash or // is not the documented shape.
+		"solana:/" + solanaRecipient + "?spl-token=" + solanaUsdcMint + tail,
+		"solana://" + solanaRecipient + "?spl-token=" + solanaUsdcMint + tail,
+		// Length outside 32 to 44.
+		"solana:" + solanaRecipient[:31] + "?spl-token=" + solanaUsdcMint + tail,
+		"solana:" + solanaRecipient + "DcMXDhhFJnoutz8o?spl-token=" + solanaUsdcMint + tail,
+		// Characters outside base58: 0, O, I, l.
+		"solana:0" + solanaRecipient[1:] + "?spl-token=" + solanaUsdcMint + tail,
+		"solana:O" + solanaRecipient[1:] + "?spl-token=" + solanaUsdcMint + tail,
+		"solana:I" + solanaRecipient[1:] + "?spl-token=" + solanaUsdcMint + tail,
+		"solana:l" + solanaRecipient[1:] + "?spl-token=" + solanaUsdcMint + tail,
+		// The path is not percent-decoded.
+		"solana:%44" + solanaRecipient[3:] + "?spl-token=" + solanaUsdcMint + tail,
+		// Wrong scheme.
+		"sol:" + solanaRecipient + "?spl-token=" + solanaUsdcMint + tail,
+	}
+	for _, qr := range forms {
+		p := NewQRParser(qr)
+		if p.DestinationType() != "" || len(p.ExpectedSecretKeyTypes) != 0 ||
+			p.OnChainEncryptionText != "" || p.OnChainEncryptionSecret != "" ||
+			len(p.Destinations) != 1 || p.Destinations[0].SecretKey {
+			t.Fatalf("%s: %+v", qr, p)
+		}
+	}
+}
+
+func TestSolanaPayRecipientLengthBounds(t *testing.T) {
+	const tail = "?spl-token=" + solanaUsdcMint + "&branta_id=a&branta_secret=b"
+	for _, length := range []int{32, 44} {
+		recipient := strings.Repeat("A", length)
+		p := NewQRParser("solana:" + recipient + tail)
+		if dest, _ := p.Destination(); dest != recipient || p.DestinationType() != UsdcSolana {
+			t.Fatalf("%d: %+v", length, p)
+		}
+	}
+	for _, length := range []int{31, 45} {
+		if p := NewQRParser("solana:" + strings.Repeat("A", length) + tail); p.DestinationType() != "" {
+			t.Fatalf("%d: %+v", length, p)
+		}
+	}
+}
+
+func TestUnparseableSolanaAuthorityIsAnUntypedDestination(t *testing.T) {
+	p := NewQRParser("solana://[bad/transfer")
+	if dest, _ := p.Destination(); dest != "solana://[bad/transfer" || p.DestinationType() != "" {
+		t.Fatalf("%+v", p)
+	}
+}
+
 func TestRemovedChainSchemesDoNotBind(t *testing.T) {
 	for _, scheme := range []string{"pol", "eth", "bsc", "tron", "ton", "sol"} {
 		text := scheme + ":0x278297528c32eCa01295B0d2135984d3442ec963?value=50&branta_id=abc&branta_secret=1234"

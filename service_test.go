@@ -1013,6 +1013,223 @@ func TestAnEthereumScanLeavesAPolygonRailInTheSamePaymentEncrypted(t *testing.T)
 	}
 }
 
+// ---- Solana Pay
+
+const (
+	solanaUsdcRecipient = "H7yyW3Sf7DMRwpovc3DaAsJrkrZ7qxthwdxi45V1EgvA"
+	solanaUsdtRecipient = "DcMXDhhFJnoutz8oisA9XKUZRAarDVDqtpGjAcjxcQYL"
+	// A base58 address can begin with "bc1". It is not a bech32 address.
+	solanaBc1Recipient = "bc1Q7xqzJ8nVdh2YtqkRw3PfLmTs6BaUe9GcXz"
+)
+
+func solanaMint(t *testing.T, destType DestinationType) string {
+	t.Helper()
+	for _, rail := range solanaTokenRails {
+		if rail.destType == destType {
+			return rail.mint
+		}
+	}
+	t.Fatalf("no rail for %s", destType)
+	return ""
+}
+
+// solanaURI builds a Solana Pay transfer URI for one rail, as a wallet would show it.
+func solanaURI(t *testing.T, destType DestinationType, recipient, encrypted, secret string) string {
+	t.Helper()
+	return "solana:" + recipient + "?spl-token=" + solanaMint(t, destType) +
+		"&amount=1&branta_id=" + encrypted + "&branta_secret=" + secret
+}
+
+func TestEverySolanaRailMatchesAndReturnsTheScannedType(t *testing.T) {
+	for destType, address := range map[DestinationType]string{UsdcSolana: solanaUsdcRecipient, UsdtSolana: solanaUsdtRecipient} {
+		aes := decryptTable(map[string]string{"cipher": address})
+
+		client := freshClient(encDest("cipher", "zk", destType))
+		result := verifyQR(t, client, aes, solanaURI(t, destType, address, "enc-"+string(destType), "the-secret"))
+		wantStatus(t, result, VerifyMatch, string(destType))
+		if len(client.getCalls) != 1 || client.getCalls[0] != "enc-"+string(destType) {
+			t.Fatalf("%s: %v", destType, client.getCalls)
+		}
+		wantTypes(t, matchedTypes(result), destType)
+		if result.MatchedDestinations[0].Value != address {
+			t.Fatalf("%s: %+v", destType, result.MatchedDestinations)
+		}
+
+		swapped := solanaUsdcRecipient
+		if address == solanaUsdcRecipient {
+			swapped = solanaUsdtRecipient
+		}
+		tampered := verifyQR(t, freshClient(encDest("cipher", "zk", destType)), aes,
+			solanaURI(t, destType, swapped, "enc", "the-secret"))
+		wantStatus(t, tampered, VerifyTampered, string(destType)+" swapped")
+		if len(tampered.MatchedDestinations) != 0 {
+			t.Fatalf("%s: %+v", destType, tampered.MatchedDestinations)
+		}
+	}
+}
+
+func TestSolanaAmountIsNotPartOfTheMatch(t *testing.T) {
+	for _, amount := range []string{"1", "0.5", "999999999999"} {
+		client := freshClient(encDest("cipher-usdc", "zk-usdc", UsdcSolana))
+		aes := decryptTable(map[string]string{"cipher-usdc": solanaUsdcRecipient})
+		qr := strings.Replace(solanaURI(t, UsdcSolana, solanaUsdcRecipient, "enc", "the-secret"), "amount=1", "amount="+amount, 1)
+		wantStatus(t, verifyQR(t, client, aes, qr), VerifyMatch, amount)
+	}
+}
+
+func TestSolanaRecipientCaseDifferenceIsTampered(t *testing.T) {
+	aes := decryptTable(map[string]string{"cipher-usdc": solanaUsdcRecipient})
+	for _, scanned := range []string{strings.ToLower(solanaUsdcRecipient), "h" + solanaUsdcRecipient[1:]} {
+		client := freshClient(encDest("cipher-usdc", "zk-usdc", UsdcSolana))
+		result := verifyQR(t, client, aes, solanaURI(t, UsdcSolana, scanned, "enc", "the-secret"))
+		wantStatus(t, result, VerifyTampered, scanned)
+		if len(result.MatchedDestinations) != 0 {
+			t.Fatalf("%+v", result.MatchedDestinations)
+		}
+	}
+}
+
+func TestASolanaRecipientStartingWithBc1IsComparedExactly(t *testing.T) {
+	aes := decryptTable(map[string]string{"cipher-usdt": solanaBc1Recipient})
+	match := verifyQR(t, freshClient(encDest("cipher-usdt", "zk-usdt", UsdtSolana)), aes,
+		solanaURI(t, UsdtSolana, solanaBc1Recipient, "enc", "the-secret"))
+	wantStatus(t, match, VerifyMatch, "exact")
+	wantTypes(t, matchedTypes(match), UsdtSolana)
+	if match.MatchedDestinations[0].Value != solanaBc1Recipient {
+		t.Fatalf("%+v", match.MatchedDestinations)
+	}
+
+	lowered := strings.Replace(solanaBc1Recipient, "Q", "q", 1)
+	tampered := verifyQR(t, freshClient(encDest("cipher-usdt", "zk-usdt", UsdtSolana)), aes,
+		solanaURI(t, UsdtSolana, lowered, "enc", "the-secret"))
+	wantStatus(t, tampered, VerifyTampered, "Q to q")
+}
+
+func TestAUsdcScanAgainstAUsdtOnlySolanaPaymentIsUnknown(t *testing.T) {
+	payments := []Payment{{Destinations: []Destination{encDest("cipher-usdt", "zk-usdt", UsdtSolana)}}}
+	client := &mockClient{getFn: func(string) ([]Payment, error) { return payments, nil }}
+	aes := decryptTable(map[string]string{"cipher-usdt": solanaUsdtRecipient})
+	result := verifyQR(t, client, aes, solanaURI(t, UsdcSolana, solanaUsdtRecipient, "enc", "the-secret"))
+	wantStatus(t, result, VerifyUnknown, "usdc vs usdt-only")
+	if len(result.MatchedDestinations) != 0 {
+		t.Fatalf("%+v", result.MatchedDestinations)
+	}
+	// Verify decrypts in place, so a decrypt would have changed the stored value.
+	if d := payments[0].Destinations[0]; !d.IsEncrypted || d.Value != "cipher-usdt" {
+		t.Fatalf("%+v", d)
+	}
+}
+
+func TestADualRailSolanaPaymentBindsOnlyTheScannedRail(t *testing.T) {
+	// Both rails share one recipient, so only the rail filter keeps a sibling encrypted.
+	aes := decryptTable(map[string]string{"cipher-usdc": solanaUsdcRecipient, "cipher-usdt": solanaUsdcRecipient})
+	dual := []Destination{
+		encDest("cipher-usdc", "zk-usdc", UsdcSolana),
+		encDest("cipher-usdt", "zk-usdt", UsdtSolana),
+	}
+
+	usdc := verifyQR(t, freshClient(dual...), aes, solanaURI(t, UsdcSolana, solanaUsdcRecipient, "enc", "the-secret"))
+	wantStatus(t, usdc, VerifyMatch, "usdc")
+	wantTypes(t, matchedTypes(usdc), UsdcSolana)
+	if d := usdc.Payments[0].Destinations; d[0].IsEncrypted || !d[1].IsEncrypted || d[1].Value != "cipher-usdt" {
+		t.Fatalf("%+v", d)
+	}
+
+	usdt := verifyQR(t, freshClient(dual...), aes, solanaURI(t, UsdtSolana, solanaUsdcRecipient, "enc", "the-secret"))
+	wantStatus(t, usdt, VerifyMatch, "usdt")
+	wantTypes(t, matchedTypes(usdt), UsdtSolana)
+	if d := usdt.Payments[0].Destinations; !d[0].IsEncrypted || d[0].Value != "cipher-usdc" || d[1].IsEncrypted {
+		t.Fatalf("%+v", d)
+	}
+}
+
+func TestASolanaScanIgnoresAnEvmRailInTheSamePayment(t *testing.T) {
+	aes := decryptTable(map[string]string{"cipher-eth": usdtEthereumAddr, "cipher-sol": solanaUsdtRecipient})
+	result := verifyQR(t, freshClient(
+		encDest("cipher-eth", "zk-eth", UsdtEthereum),
+		encDest("cipher-sol", "zk-sol", UsdtSolana),
+	), aes, solanaURI(t, UsdtSolana, solanaUsdtRecipient, "enc", "the-secret"))
+	wantStatus(t, result, VerifyMatch, "match")
+	if d := result.Payments[0].Destinations; !d[0].IsEncrypted || d[1].IsEncrypted {
+		t.Fatalf("%+v", d)
+	}
+	wantTypes(t, matchedTypes(result), UsdtSolana)
+}
+
+func TestSolanaWithoutBrantaParamsIsUnknownWithoutAGet(t *testing.T) {
+	client := &mockClient{getFn: func(string) ([]Payment, error) {
+		t.Fatal("must not GET")
+		return nil, nil
+	}}
+	base := "solana:" + solanaUsdcRecipient + "?spl-token=" + solanaMint(t, UsdcSolana)
+	for _, qr := range []string{
+		base,
+		base + "&amount=1",
+		base + "&branta_id=enc",
+		base + "&branta_secret=the-secret",
+	} {
+		wantStatus(t, verifyQR(t, client, nil, qr), VerifyUnknown, qr)
+	}
+}
+
+func TestSolanaFormsThatDoNotBindAreUnknownWithoutAGet(t *testing.T) {
+	client := &mockClient{getFn: func(string) ([]Payment, error) {
+		t.Fatal("must not GET")
+		return nil, nil
+	}}
+	usdc := solanaMint(t, UsdcSolana)
+	tail := "&amount=1&branta_id=enc&branta_secret=the-secret"
+	for _, qr := range []string{
+		// Native SOL, an unlisted mint, and a lowercased mint.
+		"solana:" + solanaUsdcRecipient + "?amount=1&branta_id=enc&branta_secret=the-secret",
+		"solana:" + solanaUsdcRecipient + "?spl-token=So11111111111111111111111111111111111111112" + tail,
+		"solana:" + solanaUsdcRecipient + "?spl-token=" + strings.ToLower(usdc) + tail,
+		// Transaction-request URL.
+		"solana:https://example.com/pay?spl-token=" + usdc + tail,
+		// Not the documented path shape.
+		"solana:/" + solanaUsdcRecipient + "?spl-token=" + usdc + tail,
+		"solana://" + solanaUsdcRecipient + "?spl-token=" + usdc + tail,
+		"solana:" + solanaUsdcRecipient[:31] + "?spl-token=" + usdc + tail,
+		"solana:0" + solanaUsdcRecipient[1:] + "?spl-token=" + usdc + tail,
+		"sol:" + solanaUsdcRecipient + "?spl-token=" + usdc + tail,
+	} {
+		wantStatus(t, verifyQR(t, client, nil, qr), VerifyUnknown, qr)
+	}
+}
+
+func TestSolanaSchemeAndKeysAreCaseInsensitive(t *testing.T) {
+	aes := decryptTable(map[string]string{"cipher-usdc": solanaUsdcRecipient})
+	for _, qr := range []string{
+		"SOLANA:" + solanaUsdcRecipient + "?SPL-TOKEN=" + solanaMint(t, UsdcSolana) + "&Branta_Id=enc&BRANTA_SECRET=the-secret",
+		"Solana:" + solanaUsdcRecipient + "?Spl-Token=" + solanaMint(t, UsdcSolana) + "&branta_id=enc&Branta_Secret=the-secret",
+	} {
+		result := verifyQR(t, freshClient(encDest("cipher-usdc", "zk-usdc", UsdcSolana)), aes, qr)
+		wantStatus(t, result, VerifyMatch, qr)
+		wantTypes(t, matchedTypes(result), UsdcSolana)
+	}
+}
+
+func TestAddPaymentEncryptsSolanaRailsWithSecret(t *testing.T) {
+	for destType, address := range map[DestinationType]string{UsdcSolana: solanaUsdcRecipient, UsdtSolana: solanaUsdtRecipient} {
+		client := &mockClient{}
+		payment := Payment{Destinations: []Destination{{Value: address, Type: destType, ID: "zk-1"}}}
+		added, err := svc(client, nil, &mockSecrets{values: []string{"solana-secret"}}).AddPayment(context.Background(), payment, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if payment.Destinations[0].Value != address {
+			t.Fatal("caller mutated")
+		}
+		posted := client.posted[0].Destinations[0]
+		if posted.Value == address || posted.Type != destType {
+			t.Fatalf("%+v", posted)
+		}
+		if added.Secret != "solana-secret" {
+			t.Fatal(added.Secret)
+		}
+	}
+}
+
 // ---- Forms that do not verify
 
 func TestOtherFunctionsAndTheAuthorityFormAreUnknownWithoutAGet(t *testing.T) {
@@ -1040,6 +1257,7 @@ func TestUnparseableInputIsUnknownAndDoesNotFail(t *testing.T) {
 	}}
 	for _, qr := range []string{
 		"ethereum://[bad/transfer",
+		"solana://[bad/transfer",
 		"bitcoin://[bad",
 		"ethereum:0xc2132d05d31c914a87c6611c10748aeb04b58e8f@" + strings.Repeat("9", 5000) +
 			"/transfer?address=" + swappedEvmAddr,
@@ -1064,7 +1282,7 @@ func TestBareChainAddressesAreUnknownWithoutAGet(t *testing.T) {
 		t.Fatal("must not GET")
 		return nil, nil
 	}}
-	for _, address := range []string{usdtPolygonAddr, usdtEthereumAddr, usdtTronAddr, usdtTonAddr, usdcSolanaAddr} {
+	for _, address := range []string{usdtPolygonAddr, usdtEthereumAddr, usdtTronAddr, usdtTonAddr, usdcSolanaAddr, solanaUsdcRecipient, solanaUsdtRecipient, solanaBc1Recipient} {
 		wantStatus(t, verifyQR(t, client, nil, address), VerifyUnknown, address)
 	}
 }

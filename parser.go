@@ -8,11 +8,13 @@ import (
 // QRDestination is a single destination parsed from QR text.
 type QRDestination struct {
 	Value string
-	// Type is set when the scheme or payload names a rail: bitcoin, or an
-	// ERC-681 transfer whose chain id and token contract name one.
+	// Type is set when the scheme or payload names a rail: bitcoin, an
+	// ERC-681 transfer whose chain id and token contract name one, or a
+	// Solana Pay transfer whose spl-token mint names one.
 	Type DestinationType
 	// SecretKey is true for a visible address that participates in the
-	// secret-key swap check (bitcoin path / bc / tb, or an ERC-681 deposit).
+	// secret-key swap check (bitcoin path / bc / tb, an ERC-681 deposit, or a
+	// Solana Pay recipient).
 	SecretKey bool
 }
 
@@ -25,12 +27,12 @@ type QRParser struct {
 	OnChainEncryptionText   string
 	OnChainEncryptionSecret string
 	// ExpectedSecretKeyTypes are the destination types this scan may decrypt.
-	// ERC-681 sets one type from the chain id and token contract. Bitcoin sets
-	// BitcoinAddress.
+	// ERC-681 sets one type from the chain id and token contract. Solana Pay
+	// sets one type from the spl-token mint. Bitcoin sets BitcoinAddress.
 	ExpectedSecretKeyTypes []DestinationType
 	// HasUnverifiableInstruction is true when the QR carries a payable
 	// instruction this SDK cannot bind to a decrypted destination. That is any
-	// value other than a bitcoin address, an ERC-681 token transfer, or a derived key
+	// value other than a bitcoin address, an ERC-681 or Solana Pay token transfer, or a derived key
 	// (bolt11, Ark, or silent payment), including bolt12, lno, and pay.
 	HasUnverifiableInstruction bool
 }
@@ -50,8 +52,12 @@ func NewQRParser(qrText string) QRParser {
 	}
 
 	schemeLower := strings.ToLower(scheme)
-	if schemeLower == "ethereum" {
-		destType, address, ok := parseERC681(text)
+	if schemeLower == "ethereum" || schemeLower == "solana" {
+		parse := parseERC681
+		if schemeLower == "solana" {
+			parse = parseSolanaPay
+		}
+		destType, address, ok := parse(text)
 		if !ok {
 			parser.Destinations = append(parser.Destinations, QRDestination{Value: text})
 			return parser
@@ -317,6 +323,47 @@ func allASCIIHex(s string) bool {
 // isEVMAddress is "0x" or "0X" followed by 40 hex digits.
 func isEVMAddress(value string) bool {
 	return len(value) == 42 && value[0] == '0' && (value[1] == 'x' || value[1] == 'X') && allASCIIHex(value[2:])
+}
+
+// isSolanaAddress is base58 (no 0, O, I, l), 32 to 44 characters.
+func isSolanaAddress(value string) bool {
+	if len(value) < 32 || len(value) > 44 {
+		return false
+	}
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		switch {
+		case c >= '1' && c <= '9':
+		case c >= 'A' && c <= 'Z' && c != 'I' && c != 'O':
+		case c >= 'a' && c <= 'z' && c != 'l':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// parseSolanaPay reads a Solana Pay transfer. The spl-token mint selects one
+// destination type. The recipient is the raw text between "solana:" and the
+// first "?" or "#", and nothing else: "solana:/<addr>" is not the documented
+// shape.
+func parseSolanaPay(text string) (DestinationType, string, bool) {
+	_, recipient, _ := strings.Cut(text, ":")
+	if cut := strings.IndexAny(recipient, "?#"); cut >= 0 {
+		recipient = recipient[:cut]
+	}
+	if !isSolanaAddress(recipient) {
+		return "", "", false
+	}
+	mint, ok := parseQuery(extractQuery(text))["spl-token"]
+	if !ok {
+		return "", "", false
+	}
+	destType, ok := solanaTokenType(mint)
+	if !ok {
+		return "", "", false
+	}
+	return destType, recipient, true
 }
 
 // parseERC681 reads an ERC-681 token transfer. The chain id and contract select
