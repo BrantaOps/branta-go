@@ -19,7 +19,7 @@ import (
 // sdkVersion is this SDK's released version, sent as `X-Branta-SDK: go/<sdkVersion>`
 // on the payment POST. Go has no version file, so it must be updated at release
 // time to match the `vX.Y.Z` git tag (without the `v`).
-const sdkVersion = "4.5.0"
+const sdkVersion = "4.6.0"
 
 // sdkHeaderValue is the value of the X-Branta-SDK header.
 const sdkHeaderValue = "go/" + sdkVersion
