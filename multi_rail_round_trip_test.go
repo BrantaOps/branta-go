@@ -169,7 +169,7 @@ func TestStagingEVMRailsRoundTripThroughERC681(t *testing.T) {
 	}
 }
 
-func TestStagingTronAndTonStillEncryptOnAddPayment(t *testing.T) {
+func TestStagingTonStillEncryptsOnAddPayment(t *testing.T) {
 	skipLiveWrite(t)
 	svc := service(branta.Staging)
 	ctx := context.Background()
@@ -178,7 +178,6 @@ func TestStagingTronAndTonStillEncryptOnAddPayment(t *testing.T) {
 		destType branta.DestinationType
 		address  string
 	}{
-		{branta.UsdtTron, "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"},
 		{branta.UsdtTon, "EQDtFpEwcFAEcRe5mLVh2N6C0y-_tur3BYOM93pEZPw390by"},
 	}
 	for _, tc := range cases {
@@ -192,7 +191,7 @@ func TestStagingTronAndTonStillEncryptOnAddPayment(t *testing.T) {
 			if added.Payment.Destinations[0].Type != tc.destType || added.Payment.Destinations[0].Value == tc.address {
 				t.Fatalf("%+v", added.Payment.Destinations[0])
 			}
-			// No verify URI exists for these rails, so a bare address stays unknown.
+			// No verify URI exists for this rail, so a bare address stays unknown.
 			bare, err := svc.Verify(ctx, tc.address, nil)
 			if err != nil || bare.Status != branta.VerifyUnknown {
 				t.Fatalf("%+v %v", bare, err)
@@ -277,6 +276,58 @@ func TestStagingSolanaRailsRoundTripThroughSolanaPay(t *testing.T) {
 				t.Fatalf("no params: %+v %v", noBranta, err)
 			}
 		})
+	}
+}
+
+const (
+	liveTronContract = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+	liveTronAddress  = "TBXSw8fM4jpQkGc6zZjsVABFpVN7UvXPdV"
+	liveSwappedTron  = "TD5gsCwxykWsLN9aPrq2TAfNjByuZKYp4E"
+)
+
+// tronURI is the tron: transfer URI a wallet would show for USDT on Tron.
+func tronURI(recipient, encrypted, secret string) string {
+	q := url.Values{}
+	q.Set("branta_id", encrypted)
+	q.Set("branta_secret", secret)
+	return "tron:" + recipient + "?token=" + liveTronContract + "&" + q.Encode()
+}
+
+func TestStagingUsdtTronRoundTripsThroughTronURI(t *testing.T) {
+	skipLiveWrite(t)
+	svc := service(branta.Staging)
+	ctx := context.Background()
+
+	added, err := svc.AddPayment(ctx, branta.NewPaymentBuilder().
+		AddDestination(liveTronAddress, branta.UsdtTron).SetTTL(180).Build(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encrypted := added.Payment.Destinations[0].Value
+	if added.Payment.Destinations[0].Type != branta.UsdtTron || encrypted == liveTronAddress {
+		t.Fatalf("%+v", added.Payment.Destinations[0])
+	}
+
+	match, err := svc.Verify(ctx, tronURI(liveTronAddress, encrypted, added.Secret), nil)
+	if err != nil || match.Status != branta.VerifyMatch ||
+		len(match.MatchedDestinations) != 1 || match.MatchedDestinations[0].Type != branta.UsdtTron ||
+		match.MatchedDestinations[0].Value != liveTronAddress {
+		t.Fatalf("%+v %v", match, err)
+	}
+
+	tampered, err := svc.Verify(ctx, tronURI(liveSwappedTron, encrypted, added.Secret), nil)
+	if err != nil || tampered.Status != branta.VerifyTampered {
+		t.Fatalf("swapped: %+v %v", tampered, err)
+	}
+
+	bare, err := svc.Verify(ctx, liveTronAddress, nil)
+	if err != nil || bare.Status != branta.VerifyUnknown {
+		t.Fatalf("bare: %+v %v", bare, err)
+	}
+
+	noBranta, err := svc.Verify(ctx, "tron:"+liveTronAddress+"?token="+liveTronContract, nil)
+	if err != nil || noBranta.Status != branta.VerifyUnknown {
+		t.Fatalf("no params: %+v %v", noBranta, err)
 	}
 }
 

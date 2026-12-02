@@ -9,12 +9,13 @@ import (
 type QRDestination struct {
 	Value string
 	// Type is set when the scheme or payload names a rail: bitcoin, an
-	// ERC-681 transfer whose chain id and token contract name one, or a
-	// Solana Pay transfer whose spl-token mint names one.
+	// ERC-681 transfer whose chain id and token contract name one, a
+	// Solana Pay transfer whose spl-token mint names one, or a tron: transfer
+	// whose token contract names one.
 	Type DestinationType
 	// SecretKey is true for a visible address that participates in the
-	// secret-key swap check (bitcoin path / bc / tb, an ERC-681 deposit, or a
-	// Solana Pay recipient).
+	// secret-key swap check (bitcoin path / bc / tb, an ERC-681 deposit, a
+	// Solana Pay recipient, or a tron: recipient).
 	SecretKey bool
 }
 
@@ -28,11 +29,12 @@ type QRParser struct {
 	OnChainEncryptionSecret string
 	// ExpectedSecretKeyTypes are the destination types this scan may decrypt.
 	// ERC-681 sets one type from the chain id and token contract. Solana Pay
-	// sets one type from the spl-token mint. Bitcoin sets BitcoinAddress.
+	// sets one type from the spl-token mint. tron: sets one type from the token
+	// contract. Bitcoin sets BitcoinAddress.
 	ExpectedSecretKeyTypes []DestinationType
 	// HasUnverifiableInstruction is true when the QR carries a payable
 	// instruction this SDK cannot bind to a decrypted destination. That is any
-	// value other than a bitcoin address, an ERC-681 or Solana Pay token transfer, or a derived key
+	// value other than a bitcoin address, an ERC-681, Solana Pay, or tron: token transfer, or a derived key
 	// (bolt11, Ark, or silent payment), including bolt12, lno, and pay.
 	HasUnverifiableInstruction bool
 }
@@ -52,10 +54,13 @@ func NewQRParser(qrText string) QRParser {
 	}
 
 	schemeLower := strings.ToLower(scheme)
-	if schemeLower == "ethereum" || schemeLower == "solana" {
+	if schemeLower == "ethereum" || schemeLower == "solana" || schemeLower == "tron" {
 		parse := parseERC681
-		if schemeLower == "solana" {
+		switch schemeLower {
+		case "solana":
 			parse = parseSolanaPay
+		case "tron":
+			parse = parseTron
 		}
 		destType, address, ok := parse(text)
 		if !ok {
@@ -325,11 +330,8 @@ func isEVMAddress(value string) bool {
 	return len(value) == 42 && value[0] == '0' && (value[1] == 'x' || value[1] == 'X') && allASCIIHex(value[2:])
 }
 
-// isSolanaAddress is base58 (no 0, O, I, l), 32 to 44 characters.
-func isSolanaAddress(value string) bool {
-	if len(value) < 32 || len(value) > 44 {
-		return false
-	}
+// isBase58 is every character from the base58 alphabet (no 0, O, I, l).
+func isBase58(value string) bool {
 	for i := 0; i < len(value); i++ {
 		c := value[i]
 		switch {
@@ -341,6 +343,11 @@ func isSolanaAddress(value string) bool {
 		}
 	}
 	return true
+}
+
+// isSolanaAddress is base58, 32 to 44 characters.
+func isSolanaAddress(value string) bool {
+	return len(value) >= 32 && len(value) <= 44 && isBase58(value)
 }
 
 // parseSolanaPay reads a Solana Pay transfer. The spl-token mint selects one
@@ -360,6 +367,34 @@ func parseSolanaPay(text string) (DestinationType, string, bool) {
 		return "", "", false
 	}
 	destType, ok := solanaTokenType(mint)
+	if !ok {
+		return "", "", false
+	}
+	return destType, recipient, true
+}
+
+// isTronAddress is 34 characters of base58 that starts with "T".
+func isTronAddress(value string) bool {
+	return len(value) == 34 && value[0] == 'T' && isBase58(value)
+}
+
+// parseTron reads a tron: transfer. The token contract selects one destination
+// type. The recipient is the raw text between "tron:" and the first "?" or "#",
+// and nothing else: "tron:/<addr>" is not the documented shape. A missing token
+// is a native TRX request, which is not bound.
+func parseTron(text string) (DestinationType, string, bool) {
+	_, recipient, _ := strings.Cut(text, ":")
+	if cut := strings.IndexAny(recipient, "?#"); cut >= 0 {
+		recipient = recipient[:cut]
+	}
+	if !isTronAddress(recipient) {
+		return "", "", false
+	}
+	contract, ok := parseQuery(extractQuery(text))["token"]
+	if !ok {
+		return "", "", false
+	}
+	destType, ok := tronTokenType(contract)
 	if !ok {
 		return "", "", false
 	}

@@ -145,6 +145,37 @@ func TestIsSolanaTypeIsOnlyTheSolanaRails(t *testing.T) {
 	}
 }
 
+func TestTronTokenRailsAreOneContractForUsdt(t *testing.T) {
+	if len(tronTokenRails) != 1 || tronTokenRails[0].destType != UsdtTron ||
+		tronTokenRails[0].contract != "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t" {
+		t.Fatalf("%+v", tronTokenRails)
+	}
+}
+
+func TestTronTokenTypeSelectsByExactContract(t *testing.T) {
+	const usdt = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+	if got, ok := tronTokenType(usdt); !ok || got != UsdtTron {
+		t.Fatal(got, ok)
+	}
+	// Base58 is case-sensitive, unlike an EVM contract.
+	for _, contract := range []string{strings.ToLower(usdt), strings.ToUpper(usdt), "", "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"} {
+		if _, ok := tronTokenType(contract); ok {
+			t.Fatal(contract)
+		}
+	}
+}
+
+func TestIsTronTypeIsOnlyTheTronRails(t *testing.T) {
+	if !isTronType(UsdtTron) {
+		t.Fatal("tron")
+	}
+	for _, other := range []DestinationType{BitcoinAddress, UsdtSolana, UsdcSolana, UsdtTon, UsdcBase, Bolt11, ""} {
+		if isTronType(other) {
+			t.Fatal(other)
+		}
+	}
+}
+
 func TestIsSecretKeyAddressTypeCoversBitcoinEVMRailsAndPostOnlyTypes(t *testing.T) {
 	if !isSecretKeyAddressType(BitcoinAddress) {
 		t.Fatal("bitcoin")
@@ -159,8 +190,13 @@ func TestIsSecretKeyAddressTypeCoversBitcoinEVMRailsAndPostOnlyTypes(t *testing.
 			t.Fatal(rail.destType)
 		}
 	}
-	// Tron and TON still encrypt on AddPayment. They have no verify URI.
-	for _, postOnly := range []DestinationType{UsdtTron, UsdtTon} {
+	for _, rail := range tronTokenRails {
+		if !isSecretKeyAddressType(rail.destType) {
+			t.Fatal(rail.destType)
+		}
+	}
+	// TON still encrypts on AddPayment. It has no verify URI.
+	for _, postOnly := range []DestinationType{UsdtTon} {
 		if !isSecretKeyAddressType(postOnly) {
 			t.Fatal(postOnly)
 		}
