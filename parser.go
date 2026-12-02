@@ -330,11 +330,8 @@ func isEVMAddress(value string) bool {
 	return len(value) == 42 && value[0] == '0' && (value[1] == 'x' || value[1] == 'X') && allASCIIHex(value[2:])
 }
 
-// isSolanaAddress is base58 (no 0, O, I, l), 32 to 44 characters.
-func isSolanaAddress(value string) bool {
-	if len(value) < 32 || len(value) > 44 {
-		return false
-	}
+// isBase58 is every character from the base58 alphabet (no 0, O, I, l).
+func isBase58(value string) bool {
 	for i := 0; i < len(value); i++ {
 		c := value[i]
 		switch {
@@ -346,6 +343,11 @@ func isSolanaAddress(value string) bool {
 		}
 	}
 	return true
+}
+
+// isSolanaAddress is base58, 32 to 44 characters.
+func isSolanaAddress(value string) bool {
+	return len(value) >= 32 && len(value) <= 44 && isBase58(value)
 }
 
 // parseSolanaPay reads a Solana Pay transfer. The spl-token mint selects one
@@ -371,22 +373,9 @@ func parseSolanaPay(text string) (DestinationType, string, bool) {
 	return destType, recipient, true
 }
 
-// isTronAddress is 34 characters of base58 (no 0, O, I, l) that starts with "T".
+// isTronAddress is 34 characters of base58 that starts with "T".
 func isTronAddress(value string) bool {
-	if len(value) != 34 || value[0] != 'T' {
-		return false
-	}
-	for i := 1; i < len(value); i++ {
-		c := value[i]
-		switch {
-		case c >= '1' && c <= '9':
-		case c >= 'A' && c <= 'Z' && c != 'I' && c != 'O':
-		case c >= 'a' && c <= 'z' && c != 'l':
-		default:
-			return false
-		}
-	}
-	return true
+	return len(value) == 34 && value[0] == 'T' && isBase58(value)
 }
 
 // parseTron reads a tron: transfer. The token contract selects one destination
