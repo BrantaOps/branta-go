@@ -26,7 +26,7 @@ if err != nil {
 switch result.Status {
 case branta.VerifyMatch:
     // Show the card for result.Payments[0]. Link it to result.VerifyURL.
-    // For EVM stablecoins, token is on result.MatchedDestinations[i].Type. Pay from that list.
+    // For stablecoins, token is on result.MatchedDestinations[i].Type. Pay from that list.
 case branta.VerifyUnknown:
     // Not in Branta. Show nothing.
 case branta.VerifyTampered:
@@ -57,7 +57,7 @@ added, err := service.AddPayment(ctx, payment, nil)
 // Link the sender to added.VerifyURL.
 ```
 
-`AddPayment` accepts the types on [Destination types](https://developer.branta.pro/destination-types). Pass the type for stablecoins. A bare address is not auto-detected. `UsdtTron` and `UsdtTon` also encrypt and post, but no URI verifies them.
+`AddPayment` accepts the types on [Destination types](https://developer.branta.pro/destination-types). Pass the type for stablecoins. A bare address is not auto-detected. `UsdtTon` also encrypts and posts, but no URI verifies it.
 
 ### Brand
 

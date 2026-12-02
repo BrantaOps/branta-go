@@ -617,7 +617,7 @@ func TestUnparseableSolanaAuthorityIsAnUntypedDestination(t *testing.T) {
 }
 
 func TestRemovedChainSchemesDoNotBind(t *testing.T) {
-	for _, scheme := range []string{"pol", "eth", "bsc", "tron", "ton", "sol"} {
+	for _, scheme := range []string{"pol", "eth", "bsc", "ton", "sol"} {
 		text := scheme + ":0x278297528c32eCa01295B0d2135984d3442ec963?value=50&branta_id=abc&branta_secret=1234"
 		p := NewQRParser(text)
 		dest, _ := p.Destination()
@@ -698,5 +698,99 @@ func TestDerivedKeyAndBitcoinInstructionsAreVerifiable(t *testing.T) {
 		if NewQRParser(qr).HasUnverifiableInstruction {
 			t.Fatalf("expected verifiable: %s", qr)
 		}
+	}
+}
+
+const (
+	tronUsdtContract = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+	tronRecipient    = "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"
+)
+
+func TestTronTransferBindsTheRecipientAndOneType(t *testing.T) {
+	for _, rail := range tronTokenRails {
+		p := NewQRParser("tron:" + tronRecipient + "?token=" + rail.contract +
+			"&amount=50.0&branta_id=abc%2Bdef%3D&branta_secret=sec")
+		dest, ok := p.Destination()
+		if !ok || dest != tronRecipient {
+			t.Fatal(dest)
+		}
+		if p.DestinationType() != rail.destType || len(p.Destinations) != 1 || !p.Destinations[0].SecretKey {
+			t.Fatalf("%s: %+v", rail.destType, p.Destinations)
+		}
+		if len(p.ExpectedSecretKeyTypes) != 1 || p.ExpectedSecretKeyTypes[0] != rail.destType {
+			t.Fatalf("%v", p.ExpectedSecretKeyTypes)
+		}
+		if p.OnChainEncryptionText != "abc+def=" || p.OnChainEncryptionSecret != "sec" || p.HasUnverifiableInstruction {
+			t.Fatalf("%+v", p)
+		}
+	}
+}
+
+func TestTronKeepsRecipientCaseFirstRepeatedKeyWinsAndFragmentIsNotRead(t *testing.T) {
+	p := NewQRParser("TRON:" + tronRecipient + "?TOKEN=" + tronUsdtContract + "&token=" + tronRecipient +
+		"&branta_id=id&branta_id=second&branta_secret=sec#token=" + tronRecipient + "&branta_id=frag")
+	dest, _ := p.Destination()
+	if dest != tronRecipient || p.DestinationType() != UsdtTron || p.OnChainEncryptionText != "id" || p.OnChainEncryptionSecret != "sec" {
+		t.Fatalf("%+v", p)
+	}
+	// Params that only appear in the fragment are not read.
+	p = NewQRParser("tron:" + tronRecipient + "?token=" + tronUsdtContract + "#&branta_id=abc&branta_secret=1234")
+	if p.DestinationType() != UsdtTron || p.OnChainEncryptionText != "" {
+		t.Fatalf("%+v", p)
+	}
+	// A "?" inside the fragment is not a query, and "#" ends the recipient.
+	p = NewQRParser("tron:" + tronRecipient + "#x?token=" + tronUsdtContract + "&branta_id=a&branta_secret=b")
+	if p.DestinationType() != "" || p.OnChainEncryptionText != "" || len(p.ExpectedSecretKeyTypes) != 0 {
+		t.Fatalf("%+v", p)
+	}
+}
+
+func TestTronFormsThatBindNothing(t *testing.T) {
+	tail := "&branta_id=abc&branta_secret=1234"
+	withToken := "?token=" + tronUsdtContract + tail
+	forms := []string{
+		// Native TRX has no token.
+		"tron:" + tronRecipient + "?amount=50.0" + tail,
+		"tron:" + tronRecipient + "?token=" + tail,
+		// Unlisted contract, and a listed contract in the wrong case.
+		"tron:" + tronRecipient + "?token=" + tronRecipient + tail,
+		"tron:" + tronRecipient + "?token=" + strings.ToLower(tronUsdtContract) + tail,
+		"tron:" + tronRecipient + "?token=" + strings.ToUpper(tronUsdtContract) + tail,
+		// URL recipient, short recipient, no recipient.
+		"tron:https://example.com/pay" + withToken,
+		"tron:short" + withToken,
+		"tron:" + withToken,
+		"tron:",
+		// Missing the first character, wrong first character.
+		"tron:" + tronRecipient[1:] + withToken,
+		"tron:B" + tronRecipient[1:] + withToken,
+		// One character too many, and characters outside base58: 0, O, I, l.
+		"tron:" + tronRecipient + "A" + withToken,
+		"tron:T0" + tronRecipient[2:] + withToken,
+		"tron:TO" + tronRecipient[2:] + withToken,
+		"tron:TI" + tronRecipient[2:] + withToken,
+		"tron:Tl" + tronRecipient[2:] + withToken,
+		// Not the documented path shape, and no percent-decoding.
+		"tron:/" + tronRecipient + withToken,
+		"tron://" + tronRecipient + withToken,
+		"tron:%54" + tronRecipient[1:] + withToken,
+		"tron:" + tronRecipient + "/" + withToken,
+		// Wrong scheme.
+		"trx:" + tronRecipient + withToken,
+	}
+	for _, qr := range forms {
+		p := NewQRParser(qr)
+		if p.DestinationType() != "" || len(p.ExpectedSecretKeyTypes) != 0 ||
+			p.OnChainEncryptionText != "" || p.OnChainEncryptionSecret != "" ||
+			len(p.Destinations) != 1 || p.Destinations[0].SecretKey {
+			t.Fatalf("%s: %+v", qr, p)
+		}
+	}
+}
+
+func TestTronDropsTabLineFeedAndCarriageReturnBeforeTyping(t *testing.T) {
+	p := NewQRParser("\x01 tr\ton:" + tronRecipient[:10] + "\r\n" + tronRecipient[10:] + "?token=" + tronUsdtContract + "&branta_id=a&branta_secret=b\x02")
+	if dest, _ := p.Destination(); dest != tronRecipient || p.DestinationType() != UsdtTron {
+		t.Fatalf("%+v", p)
 	}
 }

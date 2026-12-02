@@ -117,18 +117,52 @@ func isSolanaType(t DestinationType) bool {
 	return false
 }
 
+// tronTokenRail is a `tron:<recipient>?token=<contract>` rail.
+// Unexported, like evmTokenRail.
+type tronTokenRail struct {
+	contract string // base58, so lookup is case-sensitive
+	destType DestinationType
+}
+
+// tronTokenRails maps a TRC-20 token contract to one destination type.
+var tronTokenRails = []tronTokenRail{
+	{"TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", UsdtTron},
+}
+
+// tronTokenType returns the destination type for a token contract. The match is exact.
+func tronTokenType(contract string) (DestinationType, bool) {
+	for _, rail := range tronTokenRails {
+		if rail.contract == contract {
+			return rail.destType, true
+		}
+	}
+	return "", false
+}
+
+// isTronType reports whether t is a Tron rail. Tron addresses are
+// case-sensitive base58.
+func isTronType(t DestinationType) bool {
+	for _, rail := range tronTokenRails {
+		if rail.destType == t {
+			return true
+		}
+	}
+	return false
+}
+
 // uuidSecretDestinationTypes are the address rails AddPayment encrypts with one
-// UUID secret. Tron and TON are included so POST still works. They have no
-// verify URI.
+// UUID secret. TON is included so POST still works. It has no verify URI.
 var uuidSecretDestinationTypes = func() map[DestinationType]struct{} {
 	set := map[DestinationType]struct{}{
 		BitcoinAddress: {},
-		UsdtTron:       {},
 		UsdtTon:        {},
 		UsdtSolana:     {},
 		UsdcSolana:     {},
 	}
 	for _, rail := range evmTokenRails {
+		set[rail.destType] = struct{}{}
+	}
+	for _, rail := range tronTokenRails {
 		set[rail.destType] = struct{}{}
 	}
 	return set

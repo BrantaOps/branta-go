@@ -1271,7 +1271,7 @@ func TestRemovedSchemesAreUnknownWithoutAGetEvenWithValidParams(t *testing.T) {
 		t.Fatal("must not GET")
 		return nil, nil
 	}}
-	for _, scheme := range []string{"pol", "eth", "bsc", "tron", "ton", "sol"} {
+	for _, scheme := range []string{"pol", "eth", "bsc", "ton", "sol"} {
 		qr := scheme + ":" + usdtPolygonAddr + "?value=50&branta_id=enc-usdt&branta_secret=the-secret"
 		wantStatus(t, verifyQR(t, client, nil, qr), VerifyUnknown, scheme)
 	}
@@ -1303,5 +1303,138 @@ func TestAddPaymentEncryptsUsdtTronWithSecret(t *testing.T) {
 	}
 	if added.Secret != "tron-secret" {
 		t.Fatal(added.Secret)
+	}
+}
+
+// ---- Tron
+
+// tronRecipient and tronUsdtContract are declared in parser_test.go.
+const tronSwappedRecipient = "TBXSw8fM4jpQkGc6zZjsVABFpVN7UvXPdV"
+
+// tronURI builds a tron: transfer URI for USDT on Tron, as a wallet would show it.
+func tronURI(recipient, encrypted, secret string) string {
+	return "tron:" + recipient + "?token=" + tronUsdtContract + "&branta_id=" + encrypted + "&branta_secret=" + secret
+}
+
+func TestTronUriMatchesAndReturnsUsdtTron(t *testing.T) {
+	client := freshClient(encDest("cipher", "zk", UsdtTron))
+	aes := decryptTable(map[string]string{"cipher": tronRecipient})
+	result := verifyQR(t, client, aes, tronURI(tronRecipient, "enc-tron", "the-secret"))
+	wantStatus(t, result, VerifyMatch, "tron")
+	if len(client.getCalls) != 1 || client.getCalls[0] != "enc-tron" {
+		t.Fatal(client.getCalls)
+	}
+	wantTypes(t, matchedTypes(result), UsdtTron)
+	if result.MatchedDestinations[0].Value != tronRecipient || result.MatchedDestinations[0].IsEncrypted {
+		t.Fatalf("%+v", result.MatchedDestinations)
+	}
+}
+
+func TestTronAmountIsNotPartOfTheMatch(t *testing.T) {
+	for _, amount := range []string{"", "&amount=1", "&amount=999999"} {
+		client := freshClient(encDest("cipher", "zk", UsdtTron))
+		aes := decryptTable(map[string]string{"cipher": tronRecipient})
+		result := verifyQR(t, client, aes, tronURI(tronRecipient, "enc", "the-secret")+amount)
+		wantStatus(t, result, VerifyMatch, "amount "+amount)
+	}
+}
+
+func TestTronSwappedRecipientIsTampered(t *testing.T) {
+	aes := decryptTable(map[string]string{"cipher": tronRecipient})
+	result := verifyQR(t, freshClient(encDest("cipher", "zk", UsdtTron)), aes, tronURI(tronSwappedRecipient, "enc", "the-secret"))
+	wantStatus(t, result, VerifyTampered, "swapped")
+	if len(result.MatchedDestinations) != 0 {
+		t.Fatalf("%+v", result.MatchedDestinations)
+	}
+}
+
+func TestTronRecipientCaseDifferenceIsTampered(t *testing.T) {
+	aes := decryptTable(map[string]string{"cipher": tronRecipient})
+	for _, scanned := range []string{strings.Replace(tronRecipient, "y", "Y", 1), strings.Replace(tronRecipient, "j", "J", 1)} {
+		result := verifyQR(t, freshClient(encDest("cipher", "zk", UsdtTron)), aes, tronURI(scanned, "enc", "the-secret"))
+		wantStatus(t, result, VerifyTampered, scanned)
+	}
+}
+
+func TestTronSchemeAndKeysAreCaseInsensitive(t *testing.T) {
+	aes := decryptTable(map[string]string{"cipher": tronRecipient})
+	for _, qr := range []string{
+		"TRON:" + tronRecipient + "?TOKEN=" + tronUsdtContract + "&Branta_Id=enc&BRANTA_SECRET=the-secret",
+		"Tron:" + tronRecipient + "?Token=" + tronUsdtContract + "&branta_id=enc&Branta_Secret=the-secret",
+	} {
+		result := verifyQR(t, freshClient(encDest("cipher", "zk", UsdtTron)), aes, qr)
+		wantStatus(t, result, VerifyMatch, qr)
+		wantTypes(t, matchedTypes(result), UsdtTron)
+	}
+}
+
+func TestATronScanDecryptsOnlyTheTronRail(t *testing.T) {
+	aes := decryptTable(map[string]string{"cipher-eth": usdtEthereumAddr, "cipher-tron": tronRecipient})
+	result := verifyQR(t, freshClient(
+		encDest("cipher-eth", "zk-eth", UsdtEthereum),
+		encDest("cipher-tron", "zk-tron", UsdtTron),
+	), aes, tronURI(tronRecipient, "enc", "the-secret"))
+	wantStatus(t, result, VerifyMatch, "multi-rail")
+	dests := result.Payments[0].Destinations
+	if !dests[0].IsEncrypted || dests[1].IsEncrypted {
+		t.Fatalf("%+v", dests)
+	}
+	wantTypes(t, matchedTypes(result), UsdtTron)
+}
+
+func TestTronFormsThatDoNotBindAreUnknownWithoutAGet(t *testing.T) {
+	client := &mockClient{getFn: func(string) ([]Payment, error) {
+		t.Fatal("must not GET")
+		return nil, nil
+	}}
+	aes := &mockAES{decryptFn: func(string, string) (string, error) {
+		t.Fatal("must not decrypt")
+		return "", nil
+	}}
+	tail := "branta_id=enc&branta_secret=the-secret"
+	withToken := "?token=" + tronUsdtContract + "&" + tail
+	for _, qr := range []string{
+		// Native TRX, an unlisted contract, and a lowercased contract.
+		"tron:" + tronRecipient + "?amount=1&" + tail,
+		"tron:" + tronRecipient + "?token=" + tronRecipient + "&" + tail,
+		"tron:" + tronRecipient + "?token=" + strings.ToLower(tronUsdtContract) + "&" + tail,
+		"tron:" + tronRecipient + "?token=&" + tail,
+		// Not a Tron recipient.
+		"tron:https://example.com/pay" + withToken,
+		"tron:short" + withToken,
+		"tron:" + withToken,
+		"tron:" + tronRecipient[1:] + withToken,
+		"tron:B" + tronRecipient[1:] + withToken,
+		"tron:t" + tronRecipient[1:] + withToken,
+		"tron:0x1111111111111111111111111111111111111111" + withToken,
+		// Not the documented path shape.
+		"tron:/" + tronRecipient + withToken,
+		"tron://" + tronRecipient + withToken,
+		"tron:%54" + tronRecipient[1:] + withToken,
+		"tron:" + tronRecipient + "/" + withToken,
+		// Wrong scheme.
+		"trx:" + tronRecipient + withToken,
+	} {
+		result, err := svc(client, aes, nil).Verify(context.Background(), qr, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantStatus(t, result, VerifyUnknown, qr)
+	}
+}
+
+func TestTronWithoutBrantaParamsIsUnknownWithoutAGet(t *testing.T) {
+	client := &mockClient{getFn: func(string) ([]Payment, error) {
+		t.Fatal("must not GET")
+		return nil, nil
+	}}
+	base := "tron:" + tronRecipient + "?token=" + tronUsdtContract
+	for _, qr := range []string{
+		base,
+		base + "&amount=1",
+		base + "&branta_id=enc",
+		base + "&branta_secret=the-secret",
+	} {
+		wantStatus(t, verifyQR(t, client, nil, qr), VerifyUnknown, qr)
 	}
 }

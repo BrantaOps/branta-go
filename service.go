@@ -52,7 +52,7 @@ func NewBrantaServiceWithDeps(
 }
 
 func addressesMatch(a, b string, caseSensitive bool) bool {
-	// Solana addresses are base58, so compare them exactly. Skip the bech32 and
+	// Solana and Tron addresses are base58, so compare them exactly. Skip the bech32 and
 	// 0x folds: a base58 address can begin with "bc1".
 	if caseSensitive {
 		return a == b
@@ -70,6 +70,11 @@ func addressesMatch(a, b string, caseSensitive bool) bool {
 	return a == b
 }
 
+// isCaseSensitiveType reports whether t is a base58 rail (Solana or Tron).
+func isCaseSensitiveType(t DestinationType) bool {
+	return isSolanaType(t) || isTronType(t)
+}
+
 // uniformOnChainAddress returns the single secret-key address every secret-key
 // instruction agrees on. Conflicting addresses are errTampered.
 func uniformOnChainAddress(parser QRParser) (string, error) {
@@ -82,7 +87,7 @@ func uniformOnChainAddress(parser QRParser) (string, error) {
 			first = d.Value
 			continue
 		}
-		if !addressesMatch(first, d.Value, isSolanaType(d.Type)) {
+		if !addressesMatch(first, d.Value, isCaseSensitiveType(d.Type)) {
 			return "", errTampered
 		}
 	}
@@ -402,7 +407,7 @@ func (s *BrantaService) decryptDestinations(
 		}
 		decryptedExpectedRail = true
 		// A sibling destination of the same type with a different address stays encrypted.
-		if expectedOnChainAddress != "" && !addressesMatch(plaintext, expectedOnChainAddress, isSolanaType(payment.Destinations[i].Type)) {
+		if expectedOnChainAddress != "" && !addressesMatch(plaintext, expectedOnChainAddress, isCaseSensitiveType(payment.Destinations[i].Type)) {
 			continue
 		}
 		if expectedOnChainAddress != "" {

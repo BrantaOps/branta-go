@@ -4,7 +4,7 @@ Go SDK at `github.com/BrantaOps/branta-go/v4`. Consumers (wallets, platforms, pa
 
 ## Behavior contract
 
-What `verify` returns and how ERC-681 and Solana Pay URIs are parsed: [Status rules](https://developer.branta.pro/setup/send/status-rules). Which rails encrypt with what key: [Encryption](https://developer.branta.pro/setup/receive/encryption). Send handling is on [Send](https://developer.branta.pro/setup/send), and the type list on [Destination types](https://developer.branta.pro/destination-types). Do not restate them here. Change the docs first, then the SDK.
+What `verify` returns and how ERC-681, Solana Pay, and `tron:` URIs are parsed: [Status rules](https://developer.branta.pro/setup/send/status-rules). Which rails encrypt with what key: [Encryption](https://developer.branta.pro/setup/receive/encryption). Send handling is on [Send](https://developer.branta.pro/setup/send), and the type list on [Destination types](https://developer.branta.pro/destination-types). Do not restate them here. Change the docs first, then the SDK.
 
 Invariants that break silently. Check them before you change `verify` or `addPayment`:
 
@@ -23,7 +23,7 @@ Invariants that break silently. Check them before you change `verify` or `addPay
 - `AddPayment` returns `UnsupportedDestinationTypeError` for a type it cannot encrypt.
 - `zk: false` skips decrypt. A missing `zk` also skips. `zk: true` attempts decrypt. The wire destination always sends `zk: true` and `zk_id` from `Destination.ID`.
 - `VerifyURL` fragment names and values use the `encodeURIComponent` set. An empty fragment is `""`. The path segment stays `pathEscape` (unreserved ALPHA / DIGIT / `-._~` only), so `+`, `/`, and `=` in ciphertext are encoded.
-- `DestinationType` is only what `AddPayment` accepts. It also includes `usdt_tron` and `usdt_ton`. They can be posted but no URI verifies them, and they are not on the public Destination types page. There is no `usdc_ton`.
+- `DestinationType` is only what `AddPayment` accepts. It also includes `usdt_ton`. It can be posted but no URI verifies it, and it is not on the public Destination types page. There is no `usdc_ton`.
 - Default HTTP timeout is 30s. No retry logic.
 - HMAC signs `POST|{base}/v2/payments|{compact json}|{unix ts}` when a secret is set. Platforms with Require HMAC on need it. For parent platforms, a shared `APIKey` plus `SetBrand` replaces the deprecated per-client HMAC flow. The `X-Branta-Integration-Token` header stays for live tests.
 - `SetBrand` tags a payment with its brand, and the wire field is `brand`. `SetChildPlatform` and `Payment.ChildPlatform` stay only as deprecated aliases (`SetChildPlatform` delegates to `SetBrand`; the effective brand is `Brand`, else `ChildPlatform`). Never send `child_platform`. Parsing accepts `brand` or `child_platform` (`brand` wins) and sets both fields.
@@ -52,6 +52,6 @@ Release: set `sdkVersion` in `client.go` to the new version (no `v`), then tag `
 ## Conventions
 
 - Consumers use `BrantaService`. `Client`, `QRParser`, and AES types live in the same package because Go has no export list. Do not document them as the integration entry.
-- Do not export the rail tables (`evmTokenRails`, `evmTokenType`, `solanaTokenRails`, `solanaTokenType`), `isSolanaType`, or `isSecretKeyAddressType`. `public_api_test.go` locks those names.
+- Do not export the rail tables (`evmTokenRails`, `evmTokenType`, `solanaTokenRails`, `solanaTokenType`, `tronTokenRails`, `tronTokenType`), `isSolanaType`, `isTronType`, or `isSecretKeyAddressType`. `public_api_test.go` locks those names.
 - `NewBrantaService(options)` for production. `NewBrantaServiceWithDeps` injects `Client`, `AESEncryption`, and `SecretGenerator` for tests.
 - `NewQRParser` does not return an error. Unrecognized input is an untyped destination. It drops tab, line feed, and carriage return, plus leading and trailing C0 controls, before it types a destination. A repeated query key keeps the first value.
