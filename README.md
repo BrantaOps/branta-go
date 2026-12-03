@@ -19,24 +19,20 @@ service := branta.NewBrantaService(branta.BrantaApiOptions{
 
 result, err := service.Verify(ctx, input) // scanned QR or pasted text
 if err != nil {
-    // Logo on the wrong origin, or the caller canceled. Do not treat this as unknown.
+    // Logo domain mismatch or canceled context. Not a status.
     return
 }
 
 switch result.Status {
 case branta.VerifyMatch:
-    // Show the card for result.Payments[0]. Link it to result.VerifyURL.
-    // For stablecoins, token is on result.MatchedDestinations[i].Type. Pay from that list.
+    // verified: result.Payments, result.MatchedDestinations, result.VerifyURL
 case branta.VerifyUnknown:
-    // Not in Branta. Show nothing.
 case branta.VerifyTampered:
-    // Destination was altered. Warn. Do not show a verified card.
 case branta.VerifyIncomplete:
-    // Branta could not complete the check. Tell the user. Do not block send.
 }
 ```
 
-Rules for each status: [Status rules](https://developer.branta.pro/setup/send/status-rules). Supported types: [Destination types](https://developer.branta.pro/destination-types).
+What to show for each status: [Send](https://developer.branta.pro/setup/send). What produces each status: [Status rules](https://developer.branta.pro/setup/send/status-rules). Supported types: [Destination types](https://developer.branta.pro/destination-types).
 
 ## Receive
 
@@ -57,7 +53,7 @@ added, err := service.AddPayment(ctx, payment, nil)
 // Link the sender to added.VerifyURL.
 ```
 
-`AddPayment` accepts the types on [Destination types](https://developer.branta.pro/destination-types). Pass the type for stablecoins. A bare address is not auto-detected. `UsdtTon` also encrypts and posts, but no URI verifies it.
+`AddPayment` accepts the types on [Destination types](https://developer.branta.pro/destination-types).
 
 ### Brand
 
@@ -70,11 +66,9 @@ payment := branta.NewPaymentBuilder().
     Build()
 ```
 
-`SetChildPlatform` and `Payment.ChildPlatform` are the deprecated old names. They still work: `SetChildPlatform` calls `SetBrand`, and a `ChildPlatform` set directly is sent as `brand`. Parsed payments set both `Brand` and `ChildPlatform`.
-
 ### HMAC signing
 
-If Branta enabled Require HMAC on your platform, create a Secret in Guardrail and set it as `HMACSecret`. The service signs each `AddPayment`. Keep it server-side. See [HMAC signing](https://developer.branta.pro/setup/receive/hmac-signing).
+Create a Secret in Guardrail and set it as `HMACSecret`. The service signs each `AddPayment`. Keep it server-side. See [HMAC signing](https://developer.branta.pro/setup/receive/hmac-signing).
 
 ```go
 service := branta.NewBrantaService(branta.BrantaApiOptions{
