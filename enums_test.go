@@ -176,6 +176,37 @@ func TestIsTronTypeIsOnlyTheTronRails(t *testing.T) {
 	}
 }
 
+func TestTonTokenRailsAreOneJettonMasterForUsdt(t *testing.T) {
+	if len(tonTokenRails) != 1 || tonTokenRails[0].destType != UsdtTon ||
+		tonTokenRails[0].master != "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs" {
+		t.Fatalf("%+v", tonTokenRails)
+	}
+}
+
+func TestTonTokenTypeSelectsByExactJettonMaster(t *testing.T) {
+	const usdt = "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs"
+	if got, ok := tonTokenType(usdt); !ok || got != UsdtTon {
+		t.Fatal(got, ok)
+	}
+	// Base64url is case-sensitive.
+	for _, master := range []string{strings.ToLower(usdt), strings.ToUpper(usdt), "", "EQDtFpEwcFAEcRe5mLVh2N6C0y-_tur3BYOM93pEZPw390by"} {
+		if _, ok := tonTokenType(master); ok {
+			t.Fatal(master)
+		}
+	}
+}
+
+func TestIsTonTypeIsOnlyTheTonRails(t *testing.T) {
+	if !isTonType(UsdtTon) {
+		t.Fatal("ton")
+	}
+	for _, other := range []DestinationType{BitcoinAddress, UsdtTron, UsdtSolana, UsdcSolana, UsdcBase, Bolt11, ""} {
+		if isTonType(other) {
+			t.Fatal(other)
+		}
+	}
+}
+
 func TestIsSecretKeyAddressTypeCoversBitcoinEVMRailsAndPostOnlyTypes(t *testing.T) {
 	if !isSecretKeyAddressType(BitcoinAddress) {
 		t.Fatal("bitcoin")
@@ -195,10 +226,9 @@ func TestIsSecretKeyAddressTypeCoversBitcoinEVMRailsAndPostOnlyTypes(t *testing.
 			t.Fatal(rail.destType)
 		}
 	}
-	// TON still encrypts on AddPayment. It has no verify URI.
-	for _, postOnly := range []DestinationType{UsdtTon} {
-		if !isSecretKeyAddressType(postOnly) {
-			t.Fatal(postOnly)
+	for _, rail := range tonTokenRails {
+		if !isSecretKeyAddressType(rail.destType) {
+			t.Fatal(rail.destType)
 		}
 	}
 	for _, nonSecret := range []DestinationType{Bolt11, ArkAddress, SilentPayment} {

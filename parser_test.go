@@ -794,3 +794,149 @@ func TestTronDropsTabLineFeedAndCarriageReturnBeforeTyping(t *testing.T) {
 		t.Fatalf("%+v", p)
 	}
 }
+
+const (
+	tonUsdtMaster = "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs"
+	tonRecipient  = "UQDYzZmfsrGzhObKJUw4gzdeIxEai3jAFbiGKGwxvxHinf4K"
+)
+
+func TestTonTransferBindsTheRecipientAndOneType(t *testing.T) {
+	for _, rail := range tonTokenRails {
+		p := NewQRParser("ton://transfer/" + tonRecipient + "?jetton=" + rail.master +
+			"&amount=5000&text=hello&branta_id=abc%2Bdef%3D&branta_secret=sec")
+		dest, ok := p.Destination()
+		if !ok || dest != tonRecipient {
+			t.Fatal(dest)
+		}
+		if p.DestinationType() != rail.destType || len(p.Destinations) != 1 || !p.Destinations[0].SecretKey {
+			t.Fatalf("%s: %+v", rail.destType, p.Destinations)
+		}
+		if len(p.ExpectedSecretKeyTypes) != 1 || p.ExpectedSecretKeyTypes[0] != rail.destType {
+			t.Fatalf("%v", p.ExpectedSecretKeyTypes)
+		}
+		if p.OnChainEncryptionText != "abc+def=" || p.OnChainEncryptionSecret != "sec" || p.HasUnverifiableInstruction {
+			t.Fatalf("%+v", p)
+		}
+	}
+}
+
+func TestTonKeepsRecipientCaseFirstRepeatedKeyWinsAndFragmentIsNotRead(t *testing.T) {
+	p := NewQRParser("TON://transfer/" + tonRecipient + "?JETTON=" + tonUsdtMaster + "&jetton=" + tonRecipient +
+		"&branta_id=id&branta_id=second&branta_secret=sec#jetton=" + tonRecipient + "&branta_id=frag")
+	dest, _ := p.Destination()
+	if dest != tonRecipient || p.DestinationType() != UsdtTon || p.OnChainEncryptionText != "id" || p.OnChainEncryptionSecret != "sec" {
+		t.Fatalf("%+v", p)
+	}
+	// Params that only appear in the fragment are not read.
+	p = NewQRParser("ton://transfer/" + tonRecipient + "?jetton=" + tonUsdtMaster + "#&branta_id=abc&branta_secret=1234")
+	if p.DestinationType() != UsdtTon || p.OnChainEncryptionText != "" {
+		t.Fatalf("%+v", p)
+	}
+	// A "?" inside the fragment is not a query, and "#" ends the recipient.
+	p = NewQRParser("ton://transfer/" + tonRecipient + "#x?jetton=" + tonUsdtMaster + "&branta_id=a&branta_secret=b")
+	if p.DestinationType() != "" || p.OnChainEncryptionText != "" || len(p.ExpectedSecretKeyTypes) != 0 {
+		t.Fatalf("%+v", p)
+	}
+}
+
+func TestTonIgnoresTextBinAndExp(t *testing.T) {
+	p := NewQRParser("ton://transfer/" + tonRecipient + "?jetton=" + tonUsdtMaster +
+		"&amount=1&text=x&bin=te6cc&exp=1900000000&branta_id=id&branta_secret=sec")
+	dest, _ := p.Destination()
+	if dest != tonRecipient || p.DestinationType() != UsdtTon || len(p.Destinations) != 1 {
+		t.Fatalf("%+v", p)
+	}
+}
+
+func TestTonFormsThatBindNothing(t *testing.T) {
+	tail := "&branta_id=abc&branta_secret=1234"
+	withJetton := "?jetton=" + tonUsdtMaster + tail
+	forms := []string{
+		// Native Toncoin has no jetton.
+		"ton://transfer/" + tonRecipient + "?amount=5000" + tail,
+		"ton://transfer/" + tonRecipient + "?jetton=" + tail,
+		// Unlisted master, and a listed master in the wrong case.
+		"ton://transfer/" + tonRecipient + "?jetton=" + tonRecipient + tail,
+		"ton://transfer/" + tonRecipient + "?jetton=" + strings.ToLower(tonUsdtMaster) + tail,
+		"ton://transfer/" + tonRecipient + "?jetton=" + strings.ToUpper(tonUsdtMaster) + tail,
+		// One character short, one too many, and no recipient.
+		"ton://transfer/" + tonRecipient[1:] + withJetton,
+		"ton://transfer/" + tonRecipient + "A" + withJetton,
+		"ton://transfer/" + withJetton,
+		// Raw form, percent-encoding, and characters outside base64url.
+		"ton://transfer/0:83dfd552e63729b472fcbcc8c45ebcc6691702558b68ec7527e1ba403a0f31a8" + withJetton,
+		"ton://transfer/%55" + tonRecipient[1:] + withJetton,
+		"ton://transfer/+" + tonRecipient[1:] + withJetton,
+		"ton://transfer/=" + tonRecipient[1:] + withJetton,
+		// Not the documented path shape.
+		"ton://transfer/" + tonRecipient + "/" + withJetton,
+		"ton://transfer//" + tonRecipient + withJetton,
+		"ton://transfer/" + tonRecipient + "/extra" + withJetton,
+		"ton:///transfer/" + tonRecipient + withJetton,
+		"ton:/transfer/" + tonRecipient + withJetton,
+		// Wrong host, userinfo, port, and host case.
+		"ton://send/" + tonRecipient + withJetton,
+		"ton://Transfer/" + tonRecipient + withJetton,
+		"ton://TRANSFER/" + tonRecipient + withJetton,
+		"ton://user@transfer/" + tonRecipient + withJetton,
+		"ton://transfer:80/" + tonRecipient + withJetton,
+		"ton://transfer.example.com/" + tonRecipient + withJetton,
+		// The legacy and other shapes without //transfer/.
+		"ton:" + tonRecipient + withJetton,
+		"ton:transfer/" + tonRecipient + withJetton,
+		"ton://" + tonRecipient + withJetton,
+		"ton:",
+		"ton://transfer",
+		// Wrong scheme.
+		"tonkeeper://transfer/" + tonRecipient + withJetton,
+	}
+	for _, qr := range forms {
+		p := NewQRParser(qr)
+		if p.DestinationType() != "" || len(p.ExpectedSecretKeyTypes) != 0 ||
+			p.OnChainEncryptionText != "" || p.OnChainEncryptionSecret != "" ||
+			len(p.Destinations) != 1 || p.Destinations[0].SecretKey {
+			t.Fatalf("%s: %+v", qr, p)
+		}
+	}
+}
+
+func TestTonDoesNotBindUserinfoPortHostCaseOrDotSegments(t *testing.T) {
+	const other = "EQDtFpEwcFAEcRe5mLVh2N6C0y-_tur3BYOM93pEZPw390by"
+	tail := "?jetton=" + tonUsdtMaster + "&branta_id=abc&branta_secret=1234"
+
+	// Positive control: the plain form binds usdt_ton to the recipient.
+	p := NewQRParser("ton://transfer/" + tonRecipient + tail)
+	if dest, ok := p.Destination(); !ok || dest != tonRecipient || p.DestinationType() != UsdtTon ||
+		len(p.ExpectedSecretKeyTypes) != 1 || p.ExpectedSecretKeyTypes[0] != UsdtTon ||
+		p.OnChainEncryptionText != "abc" || p.OnChainEncryptionSecret != "1234" {
+		t.Fatalf("control: %+v", p)
+	}
+
+	forms := []string{
+		"ton://x@transfer/" + tonRecipient,
+		"ton://" + other + "@transfer/" + tonRecipient,
+		"ton://transfer@transfer/" + tonRecipient,
+		"ton://transfer:80/" + tonRecipient,
+		"ton://transfer:/" + tonRecipient,
+		"ton://TRANSFER/" + tonRecipient,
+		"ton://transfer/" + other + "/../" + tonRecipient,
+		"ton://transfer/./" + tonRecipient,
+		"ton://transfer/%45" + tonRecipient[1:],
+	}
+	for _, form := range forms {
+		qr := form + tail
+		p := NewQRParser(qr)
+		if p.DestinationType() != "" || len(p.ExpectedSecretKeyTypes) != 0 ||
+			p.OnChainEncryptionText != "" || p.OnChainEncryptionSecret != "" ||
+			len(p.Destinations) != 1 || p.Destinations[0].SecretKey {
+			t.Fatalf("%s: %+v", qr, p)
+		}
+	}
+}
+
+func TestTonDropsTabLineFeedAndCarriageReturnBeforeTyping(t *testing.T) {
+	p := NewQRParser("\x01 to\tn://transfer/" + tonRecipient[:10] + "\r\n" + tonRecipient[10:] + "?jetton=" + tonUsdtMaster + "&branta_id=a&branta_secret=b\x02")
+	if dest, _ := p.Destination(); dest != tonRecipient || p.DestinationType() != UsdtTon {
+		t.Fatalf("%+v", p)
+	}
+}

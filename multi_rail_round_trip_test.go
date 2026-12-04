@@ -169,37 +169,6 @@ func TestStagingEVMRailsRoundTripThroughERC681(t *testing.T) {
 	}
 }
 
-func TestStagingTonStillEncryptsOnAddPayment(t *testing.T) {
-	skipLiveWrite(t)
-	svc := service(branta.Staging)
-	ctx := context.Background()
-
-	cases := []struct {
-		destType branta.DestinationType
-		address  string
-	}{
-		{branta.UsdtTon, "EQDtFpEwcFAEcRe5mLVh2N6C0y-_tur3BYOM93pEZPw390by"},
-	}
-	for _, tc := range cases {
-		tc := tc
-		t.Run(string(tc.destType), func(t *testing.T) {
-			added, err := svc.AddPayment(ctx, branta.NewPaymentBuilder().
-				AddDestination(tc.address, tc.destType).SetTTL(180).Build(), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if added.Payment.Destinations[0].Type != tc.destType || added.Payment.Destinations[0].Value == tc.address {
-				t.Fatalf("%+v", added.Payment.Destinations[0])
-			}
-			// No verify URI exists for this rail, so a bare address stays unknown.
-			bare, err := svc.Verify(ctx, tc.address, nil)
-			if err != nil || bare.Status != branta.VerifyUnknown {
-				t.Fatalf("%+v %v", bare, err)
-			}
-		})
-	}
-}
-
 // liveSolanaRail is one Solana Pay stablecoin rail, listed independently of the
 // SDK's internal table so a wrong mint in the SDK fails here.
 type liveSolanaRail struct {
@@ -326,6 +295,63 @@ func TestStagingUsdtTronRoundTripsThroughTronURI(t *testing.T) {
 	}
 
 	noBranta, err := svc.Verify(ctx, "tron:"+liveTronAddress+"?token="+liveTronContract, nil)
+	if err != nil || noBranta.Status != branta.VerifyUnknown {
+		t.Fatalf("no params: %+v %v", noBranta, err)
+	}
+}
+
+const (
+	liveTonMaster  = "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs"
+	liveTonAddress = "EQDtFpEwcFAEcRe5mLVh2N6C0y-_tur3BYOM93pEZPw390by"
+	liveSwappedTon = "UQDYzZmfsrGzhObKJUw4gzdeIxEai3jAFbiGKGwxvxHinf4K"
+)
+
+// tonURI is the ton://transfer URI a wallet would show for USDT on TON.
+func tonURI(recipient, encrypted, secret string) string {
+	q := url.Values{}
+	q.Set("branta_id", encrypted)
+	q.Set("branta_secret", secret)
+	return "ton://transfer/" + recipient + "?jetton=" + liveTonMaster + "&" + q.Encode()
+}
+
+func TestStagingUsdtTonRoundTripsThroughTonURI(t *testing.T) {
+	skipLiveWrite(t)
+	svc := service(branta.Staging)
+	ctx := context.Background()
+
+	added, err := svc.AddPayment(ctx, branta.NewPaymentBuilder().
+		AddDestination(liveTonAddress, branta.UsdtTon).SetTTL(180).Build(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encrypted := added.Payment.Destinations[0].Value
+	if added.Payment.Destinations[0].Type != branta.UsdtTon || encrypted == liveTonAddress {
+		t.Fatalf("%+v", added.Payment.Destinations[0])
+	}
+
+	match, err := svc.Verify(ctx, tonURI(liveTonAddress, encrypted, added.Secret), nil)
+	if err != nil || match.Status != branta.VerifyMatch ||
+		len(match.MatchedDestinations) != 1 || match.MatchedDestinations[0].Type != branta.UsdtTon ||
+		match.MatchedDestinations[0].Value != liveTonAddress {
+		t.Fatalf("%+v %v", match, err)
+	}
+
+	tampered, err := svc.Verify(ctx, tonURI(liveSwappedTon, encrypted, added.Secret), nil)
+	if err != nil || tampered.Status != branta.VerifyTampered {
+		t.Fatalf("swapped: %+v %v", tampered, err)
+	}
+
+	otherForm, err := svc.Verify(ctx, tonURI("UQ"+liveTonAddress[2:], encrypted, added.Secret), nil)
+	if err != nil || otherForm.Status != branta.VerifyTampered {
+		t.Fatalf("other form: %+v %v", otherForm, err)
+	}
+
+	bare, err := svc.Verify(ctx, liveTonAddress, nil)
+	if err != nil || bare.Status != branta.VerifyUnknown {
+		t.Fatalf("bare: %+v %v", bare, err)
+	}
+
+	noBranta, err := svc.Verify(ctx, "ton://transfer/"+liveTonAddress+"?jetton="+liveTonMaster, nil)
 	if err != nil || noBranta.Status != branta.VerifyUnknown {
 		t.Fatalf("no params: %+v %v", noBranta, err)
 	}

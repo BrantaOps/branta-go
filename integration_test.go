@@ -182,3 +182,27 @@ func TestStagingTronExampleQRCodes(t *testing.T) {
 		})
 	}
 }
+
+// TON example QR codes from the docs staging page. The payment expires 2027-12-04.
+func TestStagingTonExampleQRCodes(t *testing.T) {
+	const brantaParams = "branta_id=1gVqK%2BJEduLueAPOVVn%2FLwcfANIiPdU%2BhmruYrQcyHEPADC7oo%2BBOrJHQ6QUkekzakpKTtawdnGK4eR5GaNKndooVd2qbR2eOpC5tg%3D%3D&branta_secret=196d0478-3b6f-4214-84e6-3d01786bd367"
+	const recipient = "EQDtFpEwcFAEcRe5mLVh2N6C0y-_tur3BYOM93pEZPw390by"
+	const swapped = "UQDYzZmfsrGzhObKJUw4gzdeIxEai3jAFbiGKGwxvxHinf4K"
+	const jetton = "jetton=EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs"
+	cases := []struct {
+		name   string
+		qr     string
+		status branta.VerifyStatus
+	}{
+		{"usdt", "ton://transfer/" + recipient + "?" + jetton + "&" + brantaParams, branta.VerifyMatch},
+		{"usdt tampered", "ton://transfer/" + swapped + "?" + jetton + "&" + brantaParams, branta.VerifyTampered},
+		{"usdt without branta", "ton://transfer/" + recipient + "?" + jetton, branta.VerifyUnknown},
+		{"usdt without jetton", "ton://transfer/" + recipient + "?" + brantaParams, branta.VerifyUnknown},
+		{"bare address", recipient, branta.VerifyUnknown},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			check(t, branta.Staging, tc.qr, tc.status)
+		})
+	}
+}

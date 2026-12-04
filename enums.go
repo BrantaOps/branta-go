@@ -150,12 +150,44 @@ func isTronType(t DestinationType) bool {
 	return false
 }
 
+// tonTokenRail is a `ton://transfer/<recipient>?jetton=<master>` rail.
+// Unexported, like evmTokenRail.
+type tonTokenRail struct {
+	master   string // base64url, so lookup is case-sensitive
+	destType DestinationType
+}
+
+// tonTokenRails maps a jetton master to one destination type.
+var tonTokenRails = []tonTokenRail{
+	{"EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs", UsdtTon},
+}
+
+// tonTokenType returns the destination type for a jetton master. The match is exact.
+func tonTokenType(master string) (DestinationType, bool) {
+	for _, rail := range tonTokenRails {
+		if rail.master == master {
+			return rail.destType, true
+		}
+	}
+	return "", false
+}
+
+// isTonType reports whether t is a TON rail. TON addresses are case-sensitive
+// base64url, and one wallet has several string forms.
+func isTonType(t DestinationType) bool {
+	for _, rail := range tonTokenRails {
+		if rail.destType == t {
+			return true
+		}
+	}
+	return false
+}
+
 // uuidSecretDestinationTypes are the address rails AddPayment encrypts with one
-// UUID secret. TON is included so POST still works. It has no verify URI.
+// UUID secret.
 var uuidSecretDestinationTypes = func() map[DestinationType]struct{} {
 	set := map[DestinationType]struct{}{
 		BitcoinAddress: {},
-		UsdtTon:        {},
 		UsdtSolana:     {},
 		UsdcSolana:     {},
 	}
@@ -163,6 +195,9 @@ var uuidSecretDestinationTypes = func() map[DestinationType]struct{} {
 		set[rail.destType] = struct{}{}
 	}
 	for _, rail := range tronTokenRails {
+		set[rail.destType] = struct{}{}
+	}
+	for _, rail := range tonTokenRails {
 		set[rail.destType] = struct{}{}
 	}
 	return set

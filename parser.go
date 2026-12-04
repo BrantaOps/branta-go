@@ -10,12 +10,13 @@ type QRDestination struct {
 	Value string
 	// Type is set when the scheme or payload names a rail: bitcoin, an
 	// ERC-681 transfer whose chain id and token contract name one, a
-	// Solana Pay transfer whose spl-token mint names one, or a tron: transfer
-	// whose token contract names one.
+	// Solana Pay transfer whose spl-token mint names one, a tron: transfer
+	// whose token contract names one, or a ton://transfer URI whose jetton
+	// master names one.
 	Type DestinationType
 	// SecretKey is true for a visible address that participates in the
 	// secret-key swap check (bitcoin path / bc / tb, an ERC-681 deposit, a
-	// Solana Pay recipient, or a tron: recipient).
+	// Solana Pay recipient, a tron: recipient, or a ton://transfer recipient).
 	SecretKey bool
 }
 
@@ -30,11 +31,12 @@ type QRParser struct {
 	// ExpectedSecretKeyTypes are the destination types this scan may decrypt.
 	// ERC-681 sets one type from the chain id and token contract. Solana Pay
 	// sets one type from the spl-token mint. tron: sets one type from the token
-	// contract. Bitcoin sets BitcoinAddress.
+	// contract. ton://transfer sets one type from the jetton master. Bitcoin
+	// sets BitcoinAddress.
 	ExpectedSecretKeyTypes []DestinationType
 	// HasUnverifiableInstruction is true when the QR carries a payable
 	// instruction this SDK cannot bind to a decrypted destination. That is any
-	// value other than a bitcoin address, an ERC-681, Solana Pay, or tron: token transfer, or a derived key
+	// value other than a bitcoin address, an ERC-681, Solana Pay, tron:, or ton://transfer token transfer, or a derived key
 	// (bolt11, Ark, or silent payment), including bolt12, lno, and pay.
 	HasUnverifiableInstruction bool
 }
@@ -54,13 +56,15 @@ func NewQRParser(qrText string) QRParser {
 	}
 
 	schemeLower := strings.ToLower(scheme)
-	if schemeLower == "ethereum" || schemeLower == "solana" || schemeLower == "tron" {
+	if schemeLower == "ethereum" || schemeLower == "solana" || schemeLower == "tron" || schemeLower == "ton" {
 		parse := parseERC681
 		switch schemeLower {
 		case "solana":
 			parse = parseSolanaPay
 		case "tron":
 			parse = parseTron
+		case "ton":
+			parse = parseTon
 		}
 		destType, address, ok := parse(text)
 		if !ok {
@@ -395,6 +399,53 @@ func parseTron(text string) (DestinationType, string, bool) {
 		return "", "", false
 	}
 	destType, ok := tronTokenType(contract)
+	if !ok {
+		return "", "", false
+	}
+	return destType, recipient, true
+}
+
+// isTonAddress is 48 characters of base64url, case-sensitive and matched as the
+// exact string.
+func isTonAddress(value string) bool {
+	if len(value) != 48 {
+		return false
+	}
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if !isASCIIAlphanumeric(c) && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// tonTransferPrefix is what follows the scheme in a ton://transfer URI. The
+// host is exactly lowercase "transfer", checked on the raw text so it does not
+// depend on how a URL library handles a non-special scheme.
+const tonTransferPrefix = "//transfer/"
+
+// parseTon reads a ton://transfer jetton transfer. The jetton master selects one
+// destination type. The recipient is the raw text between "ton://transfer/" and
+// the first "?" or "#", and nothing else: no trailing slash, extra path segment,
+// or other host. A missing jetton is a native Toncoin request, which is not bound.
+func parseTon(text string) (DestinationType, string, bool) {
+	_, rest, _ := strings.Cut(text, ":")
+	if !strings.HasPrefix(rest, tonTransferPrefix) {
+		return "", "", false
+	}
+	recipient := rest[len(tonTransferPrefix):]
+	if cut := strings.IndexAny(recipient, "?#"); cut >= 0 {
+		recipient = recipient[:cut]
+	}
+	if !isTonAddress(recipient) {
+		return "", "", false
+	}
+	master, ok := parseQuery(extractQuery(text))["jetton"]
+	if !ok {
+		return "", "", false
+	}
+	destType, ok := tonTokenType(master)
 	if !ok {
 		return "", "", false
 	}
