@@ -1438,3 +1438,158 @@ func TestTronWithoutBrantaParamsIsUnknownWithoutAGet(t *testing.T) {
 		wantStatus(t, verifyQR(t, client, nil, qr), VerifyUnknown, qr)
 	}
 }
+
+// ---- TON
+
+// tonRecipient and tonUsdtMaster are declared in parser_test.go. usdtTonAddr is the
+// deposit the payment was created with.
+const tonSwappedRecipient = "UQDYzZmfsrGzhObKJUw4gzdeIxEai3jAFbiGKGwxvxHinf4K"
+
+// tonURI builds a ton://transfer URI for USDT on TON, as a wallet would show it.
+func tonURI(recipient, encrypted, secret string) string {
+	return "ton://transfer/" + recipient + "?jetton=" + tonUsdtMaster + "&branta_id=" + encrypted + "&branta_secret=" + secret
+}
+
+func TestAddPaymentEncryptsUsdtTonWithSecret(t *testing.T) {
+	client := &mockClient{}
+	payment := Payment{Destinations: []Destination{{Value: usdtTonAddr, Type: UsdtTon, ID: "zk-1"}}}
+	added, err := svc(client, nil, &mockSecrets{values: []string{"ton-secret"}}).AddPayment(context.Background(), payment, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	posted := client.posted[0].Destinations[0]
+	if posted.Value == usdtTonAddr || posted.Type != UsdtTon || added.Secret != "ton-secret" {
+		t.Fatalf("%+v %s", posted, added.Secret)
+	}
+}
+
+func TestTonUriMatchesAndReturnsUsdtTon(t *testing.T) {
+	client := freshClient(encDest("cipher", "zk", UsdtTon))
+	aes := decryptTable(map[string]string{"cipher": usdtTonAddr})
+	result := verifyQR(t, client, aes, tonURI(usdtTonAddr, "enc-ton", "the-secret"))
+	wantStatus(t, result, VerifyMatch, "ton")
+	if len(client.getCalls) != 1 || client.getCalls[0] != "enc-ton" {
+		t.Fatal(client.getCalls)
+	}
+	wantTypes(t, matchedTypes(result), UsdtTon)
+	if result.MatchedDestinations[0].Value != usdtTonAddr || result.MatchedDestinations[0].IsEncrypted {
+		t.Fatalf("%+v", result.MatchedDestinations)
+	}
+}
+
+func TestTonAmountTextAndExpAreNotPartOfTheMatch(t *testing.T) {
+	for _, extra := range []string{"", "&amount=1", "&amount=999999", "&text=hello", "&exp=1900000000"} {
+		client := freshClient(encDest("cipher", "zk", UsdtTon))
+		aes := decryptTable(map[string]string{"cipher": usdtTonAddr})
+		result := verifyQR(t, client, aes, tonURI(usdtTonAddr, "enc", "the-secret")+extra)
+		wantStatus(t, result, VerifyMatch, "extra "+extra)
+	}
+}
+
+func TestTonSwappedRecipientIsTampered(t *testing.T) {
+	aes := decryptTable(map[string]string{"cipher": usdtTonAddr})
+	result := verifyQR(t, freshClient(encDest("cipher", "zk", UsdtTon)), aes, tonURI(tonSwappedRecipient, "enc", "the-secret"))
+	wantStatus(t, result, VerifyTampered, "swapped")
+	if len(result.MatchedDestinations) != 0 {
+		t.Fatalf("%+v", result.MatchedDestinations)
+	}
+}
+
+func TestTonRecipientCaseDifferenceIsTampered(t *testing.T) {
+	aes := decryptTable(map[string]string{"cipher": usdtTonAddr})
+	for _, scanned := range []string{strings.Replace(usdtTonAddr, "Q", "q", 1), strings.ToLower(usdtTonAddr), strings.ToUpper(usdtTonAddr)} {
+		result := verifyQR(t, freshClient(encDest("cipher", "zk", UsdtTon)), aes, tonURI(scanned, "enc", "the-secret"))
+		wantStatus(t, result, VerifyTampered, scanned)
+	}
+}
+
+func TestTonOtherFormOfTheSameWalletIsTampered(t *testing.T) {
+	aes := decryptTable(map[string]string{"cipher": usdtTonAddr})
+	// Same trailing characters, non-bounceable prefix. The scan binds the exact string.
+	scanned := "UQ" + usdtTonAddr[2:]
+	result := verifyQR(t, freshClient(encDest("cipher", "zk", UsdtTon)), aes, tonURI(scanned, "enc", "the-secret"))
+	wantStatus(t, result, VerifyTampered, scanned)
+}
+
+func TestTonSchemeAndKeysAreCaseInsensitive(t *testing.T) {
+	aes := decryptTable(map[string]string{"cipher": usdtTonAddr})
+	for _, qr := range []string{
+		"TON://transfer/" + usdtTonAddr + "?JETTON=" + tonUsdtMaster + "&Branta_Id=enc&BRANTA_SECRET=the-secret",
+		"Ton://transfer/" + usdtTonAddr + "?Jetton=" + tonUsdtMaster + "&branta_id=enc&Branta_Secret=the-secret",
+	} {
+		result := verifyQR(t, freshClient(encDest("cipher", "zk", UsdtTon)), aes, qr)
+		wantStatus(t, result, VerifyMatch, qr)
+		wantTypes(t, matchedTypes(result), UsdtTon)
+	}
+}
+
+func TestATonScanDecryptsOnlyTheTonRail(t *testing.T) {
+	aes := decryptTable(map[string]string{"cipher-eth": usdtEthereumAddr, "cipher-ton": usdtTonAddr})
+	result := verifyQR(t, freshClient(
+		encDest("cipher-eth", "zk-eth", UsdtEthereum),
+		encDest("cipher-ton", "zk-ton", UsdtTon),
+	), aes, tonURI(usdtTonAddr, "enc", "the-secret"))
+	wantStatus(t, result, VerifyMatch, "multi-rail")
+	dests := result.Payments[0].Destinations
+	if !dests[0].IsEncrypted || dests[1].IsEncrypted {
+		t.Fatalf("%+v", dests)
+	}
+	wantTypes(t, matchedTypes(result), UsdtTon)
+}
+
+func TestTonFormsThatDoNotBindAreUnknownWithoutAGet(t *testing.T) {
+	client := &mockClient{getFn: func(string) ([]Payment, error) {
+		t.Fatal("must not GET")
+		return nil, nil
+	}}
+	aes := &mockAES{decryptFn: func(string, string) (string, error) {
+		t.Fatal("must not decrypt")
+		return "", nil
+	}}
+	tail := "branta_id=enc&branta_secret=the-secret"
+	withJetton := "?jetton=" + tonUsdtMaster + "&" + tail
+	for _, qr := range []string{
+		// Native Toncoin, an unlisted master, and a lowercased master.
+		"ton://transfer/" + usdtTonAddr + "?amount=1&" + tail,
+		"ton://transfer/" + usdtTonAddr + "?jetton=" + usdtTonAddr + "&" + tail,
+		"ton://transfer/" + usdtTonAddr + "?jetton=" + strings.ToLower(tonUsdtMaster) + "&" + tail,
+		"ton://transfer/" + usdtTonAddr + "?jetton=&" + tail,
+		// Not a TON recipient.
+		"ton://transfer/" + usdtTonAddr[1:] + withJetton,
+		"ton://transfer/" + usdtTonAddr + "A" + withJetton,
+		"ton://transfer/" + withJetton,
+		"ton://transfer/" + usdtTronAddr + withJetton,
+		"ton://transfer/0:83dfd552e63729b472fcbcc8c45ebcc6691702558b68ec7527e1ba403a0f31a8" + withJetton,
+		// Not the documented path shape.
+		"ton://transfer//" + usdtTonAddr + withJetton,
+		"ton://transfer/" + usdtTonAddr + "/" + withJetton,
+		"ton://send/" + usdtTonAddr + withJetton,
+		// The legacy form and other shapes without //transfer/.
+		"ton:" + usdtTonAddr + withJetton,
+		"ton:" + usdtTonAddr + "?" + tail,
+		"ton:transfer/" + usdtTonAddr + withJetton,
+		"ton://" + usdtTonAddr + withJetton,
+	} {
+		result, err := svc(client, aes, nil).Verify(context.Background(), qr, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantStatus(t, result, VerifyUnknown, qr)
+	}
+}
+
+func TestTonWithoutBrantaParamsIsUnknownWithoutAGet(t *testing.T) {
+	client := &mockClient{getFn: func(string) ([]Payment, error) {
+		t.Fatal("must not GET")
+		return nil, nil
+	}}
+	base := "ton://transfer/" + usdtTonAddr + "?jetton=" + tonUsdtMaster
+	for _, qr := range []string{
+		base,
+		base + "&amount=1",
+		base + "&branta_id=enc",
+		base + "&branta_secret=the-secret",
+	} {
+		wantStatus(t, verifyQR(t, client, nil, qr), VerifyUnknown, qr)
+	}
+}

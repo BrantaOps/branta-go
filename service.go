@@ -52,8 +52,9 @@ func NewBrantaServiceWithDeps(
 }
 
 func addressesMatch(a, b string, caseSensitive bool) bool {
-	// Solana and Tron addresses are base58, so compare them exactly. Skip the bech32 and
-	// 0x folds: a base58 address can begin with "bc1".
+	// Solana and Tron addresses are base58 and TON addresses are base64url, so
+	// compare them exactly. Skip the bech32 and 0x folds: a base58 address can
+	// begin with "bc1".
 	if caseSensitive {
 		return a == b
 	}
@@ -70,9 +71,9 @@ func addressesMatch(a, b string, caseSensitive bool) bool {
 	return a == b
 }
 
-// isCaseSensitiveType reports whether t is a base58 rail (Solana or Tron).
+// isCaseSensitiveType reports whether t is a base58 or base64url rail (Solana, Tron, or TON).
 func isCaseSensitiveType(t DestinationType) bool {
-	return isSolanaType(t) || isTronType(t)
+	return isSolanaType(t) || isTronType(t) || isTonType(t)
 }
 
 // uniformOnChainAddress returns the single secret-key address every secret-key

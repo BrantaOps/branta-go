@@ -38,6 +38,10 @@ func TestFamilyHelpersAreUnexported(t *testing.T) {
 		"TronTokenRail":               true,
 		"TronTokenType":               true,
 		"IsTronType":                  true,
+		"TonTokenRails":               true,
+		"TonTokenRail":                true,
+		"TonTokenType":                true,
+		"IsTonType":                   true,
 	}
 
 	fset := token.NewFileSet()
