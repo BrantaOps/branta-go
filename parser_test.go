@@ -900,6 +900,40 @@ func TestTonFormsThatBindNothing(t *testing.T) {
 	}
 }
 
+func TestTonDoesNotBindUserinfoPortHostCaseOrDotSegments(t *testing.T) {
+	const other = "EQDtFpEwcFAEcRe5mLVh2N6C0y-_tur3BYOM93pEZPw390by"
+	tail := "?jetton=" + tonUsdtMaster + "&branta_id=abc&branta_secret=1234"
+
+	// Positive control: the plain form binds usdt_ton to the recipient.
+	p := NewQRParser("ton://transfer/" + tonRecipient + tail)
+	if dest, ok := p.Destination(); !ok || dest != tonRecipient || p.DestinationType() != UsdtTon ||
+		len(p.ExpectedSecretKeyTypes) != 1 || p.ExpectedSecretKeyTypes[0] != UsdtTon ||
+		p.OnChainEncryptionText != "abc" || p.OnChainEncryptionSecret != "1234" {
+		t.Fatalf("control: %+v", p)
+	}
+
+	forms := []string{
+		"ton://x@transfer/" + tonRecipient,
+		"ton://" + other + "@transfer/" + tonRecipient,
+		"ton://transfer@transfer/" + tonRecipient,
+		"ton://transfer:80/" + tonRecipient,
+		"ton://transfer:/" + tonRecipient,
+		"ton://TRANSFER/" + tonRecipient,
+		"ton://transfer/" + other + "/../" + tonRecipient,
+		"ton://transfer/./" + tonRecipient,
+		"ton://transfer/%45" + tonRecipient[1:],
+	}
+	for _, form := range forms {
+		qr := form + tail
+		p := NewQRParser(qr)
+		if p.DestinationType() != "" || len(p.ExpectedSecretKeyTypes) != 0 ||
+			p.OnChainEncryptionText != "" || p.OnChainEncryptionSecret != "" ||
+			len(p.Destinations) != 1 || p.Destinations[0].SecretKey {
+			t.Fatalf("%s: %+v", qr, p)
+		}
+	}
+}
+
 func TestTonDropsTabLineFeedAndCarriageReturnBeforeTyping(t *testing.T) {
 	p := NewQRParser("\x01 to\tn://transfer/" + tonRecipient[:10] + "\r\n" + tonRecipient[10:] + "?jetton=" + tonUsdtMaster + "&branta_id=a&branta_secret=b\x02")
 	if dest, _ := p.Destination(); dest != tonRecipient || p.DestinationType() != UsdtTon {
