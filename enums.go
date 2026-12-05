@@ -48,6 +48,7 @@ const (
 	UsdcBase       DestinationType = "usdc_base"
 	UsdtArbitrum   DestinationType = "usdt_arbitrum"
 	UsdcArbitrum   DestinationType = "usdc_arbitrum"
+	EthEthereum    DestinationType = "eth_ethereum"
 )
 
 // evmTokenRail is an ERC-681 `ethereum:<contract>@<chainId>/transfer` rail.
@@ -190,6 +191,8 @@ var uuidSecretDestinationTypes = func() map[DestinationType]struct{} {
 		BitcoinAddress: {},
 		UsdtSolana:     {},
 		UsdcSolana:     {},
+		// Native ETH on mainnet. There is no token contract, so the chain id alone selects the type.
+		EthEthereum: {},
 	}
 	for _, rail := range evmTokenRails {
 		set[rail.destType] = struct{}{}

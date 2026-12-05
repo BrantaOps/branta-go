@@ -357,6 +357,62 @@ func TestStagingUsdtTonRoundTripsThroughTonURI(t *testing.T) {
 	}
 }
 
+const (
+	liveEthAddress = "0x278297528c32eCa01295B0d2135984d3442ec963"
+	liveSwappedEth = "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B"
+)
+
+// ethURI is the native ETH URI a wallet would show for a transfer on Ethereum mainnet.
+func ethURI(recipient, encrypted, secret string) string {
+	q := url.Values{}
+	q.Set("branta_id", encrypted)
+	q.Set("branta_secret", secret)
+	return "ethereum:" + recipient + "@1?value=1000000000000000000&" + q.Encode()
+}
+
+func TestStagingEthEthereumRoundTripsThroughNativeURI(t *testing.T) {
+	skipLiveWrite(t)
+	svc := service(branta.Staging)
+	ctx := context.Background()
+
+	added, err := svc.AddPayment(ctx, branta.NewPaymentBuilder().
+		AddDestination(liveEthAddress, branta.EthEthereum).SetTTL(180).Build(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encrypted := added.Payment.Destinations[0].Value
+	if added.Payment.Destinations[0].Type != branta.EthEthereum || encrypted == liveEthAddress {
+		t.Fatalf("%+v", added.Payment.Destinations[0])
+	}
+
+	match, err := svc.Verify(ctx, ethURI(liveEthAddress, encrypted, added.Secret), nil)
+	if err != nil || match.Status != branta.VerifyMatch ||
+		len(match.MatchedDestinations) != 1 || match.MatchedDestinations[0].Type != branta.EthEthereum ||
+		match.MatchedDestinations[0].Value != liveEthAddress {
+		t.Fatalf("%+v %v", match, err)
+	}
+
+	folded, err := svc.Verify(ctx, ethURI(strings.ToLower(liveEthAddress), encrypted, added.Secret), nil)
+	if err != nil || folded.Status != branta.VerifyMatch {
+		t.Fatalf("lowercase: %+v %v", folded, err)
+	}
+
+	tampered, err := svc.Verify(ctx, ethURI(liveSwappedEth, encrypted, added.Secret), nil)
+	if err != nil || tampered.Status != branta.VerifyTampered {
+		t.Fatalf("swapped: %+v %v", tampered, err)
+	}
+
+	bare, err := svc.Verify(ctx, liveEthAddress, nil)
+	if err != nil || bare.Status != branta.VerifyUnknown {
+		t.Fatalf("bare: %+v %v", bare, err)
+	}
+
+	noBranta, err := svc.Verify(ctx, "ethereum:"+liveEthAddress+"@1?value=1000000000000000000", nil)
+	if err != nil || noBranta.Status != branta.VerifyUnknown {
+		t.Fatalf("no params: %+v %v", noBranta, err)
+	}
+}
+
 func TestStagingADualSolanaTokenPaymentBindsOnlyTheScannedToken(t *testing.T) {
 	skipLiveWrite(t)
 	svc := service(branta.Staging)

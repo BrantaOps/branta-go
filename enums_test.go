@@ -46,9 +46,10 @@ func TestDestinationTypeWireFormatIsExact(t *testing.T) {
 		{UsdcBase, "usdc_base"},
 		{UsdtArbitrum, "usdt_arbitrum"},
 		{UsdcArbitrum, "usdc_arbitrum"},
+		{EthEthereum, "eth_ethereum"},
 	}
-	if len(cases) != 18 {
-		t.Fatalf("expected 18 destination types, got %d", len(cases))
+	if len(cases) != 19 {
+		t.Fatalf("expected 19 destination types, got %d", len(cases))
 	}
 	for _, tc := range cases {
 		if string(tc.variant) != tc.expected {
@@ -204,6 +205,20 @@ func TestIsTonTypeIsOnlyTheTonRails(t *testing.T) {
 		if isTonType(other) {
 			t.Fatal(other)
 		}
+	}
+}
+
+func TestEthEthereumIsNativeAndNotATokenRail(t *testing.T) {
+	if string(EthEthereum) != "eth_ethereum" || !isSecretKeyAddressType(EthEthereum) {
+		t.Fatal(EthEthereum)
+	}
+	for _, rail := range evmTokenRails {
+		if rail.destType == EthEthereum {
+			t.Fatal("native ETH is not a token rail")
+		}
+	}
+	if isSolanaType(EthEthereum) || isTronType(EthEthereum) || isTonType(EthEthereum) {
+		t.Fatal("native ETH is an EVM address, compared with case ignored")
 	}
 }
 

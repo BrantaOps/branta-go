@@ -1,6 +1,8 @@
 package branta
 
 import (
+	"encoding/json"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -938,5 +940,185 @@ func TestTonDropsTabLineFeedAndCarriageReturnBeforeTyping(t *testing.T) {
 	p := NewQRParser("\x01 to\tn://transfer/" + tonRecipient[:10] + "\r\n" + tonRecipient[10:] + "?jetton=" + tonUsdtMaster + "&branta_id=a&branta_secret=b\x02")
 	if dest, _ := p.Destination(); dest != tonRecipient || p.DestinationType() != UsdtTon {
 		t.Fatalf("%+v", p)
+	}
+}
+
+// ---- Native ETH
+
+const (
+	nativeEthTestAddr = "0x278297528c32eCa01295B0d2135984d3442ec963"
+	nativeEthFixture  = "testdata/native-eth-uris.json"
+)
+
+type nativeEthVector struct {
+	Name    string  `json:"name"`
+	URI     string  `json:"uri"`
+	Bound   bool    `json:"bound"`
+	Address string  `json:"address"`
+	ID      *string `json:"id"`
+	Secret  *string `json:"secret"`
+}
+
+// loadNativeEthVectors reads the vector list shared by every Branta SDK. Each SDK
+// keeps a copy and must agree on every vector.
+func loadNativeEthVectors(t *testing.T) []nativeEthVector {
+	t.Helper()
+	raw, err := os.ReadFile(nativeEthFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Vectors []nativeEthVector `json:"vectors"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil {
+		t.Fatal(err)
+	}
+	if len(file.Vectors) == 0 {
+		t.Fatal("no vectors")
+	}
+	return file.Vectors
+}
+
+func TestNativeEthVectors(t *testing.T) {
+	bound, notBound := 0, 0
+	for _, vector := range loadNativeEthVectors(t) {
+		vector := vector
+		if vector.Bound {
+			bound++
+			t.Run("bound/"+vector.Name, func(t *testing.T) {
+				p := NewQRParser(vector.URI)
+				if len(p.Destinations) != 1 {
+					t.Fatalf("%+v", p.Destinations)
+				}
+				want := QRDestination{Value: vector.Address, Type: EthEthereum, SecretKey: true}
+				if p.Destinations[0] != want {
+					t.Fatalf("want %+v got %+v", want, p.Destinations[0])
+				}
+				if len(p.ExpectedSecretKeyTypes) != 1 || p.ExpectedSecretKeyTypes[0] != EthEthereum {
+					t.Fatalf("%v", p.ExpectedSecretKeyTypes)
+				}
+				wantID, wantSecret := "", ""
+				if vector.ID != nil {
+					wantID = *vector.ID
+				}
+				if vector.Secret != nil {
+					wantSecret = *vector.Secret
+				}
+				if p.OnChainEncryptionText != wantID || p.OnChainEncryptionSecret != wantSecret {
+					t.Fatalf("id=%q secret=%q", p.OnChainEncryptionText, p.OnChainEncryptionSecret)
+				}
+				if p.HasUnverifiableInstruction {
+					t.Fatal("unverifiable")
+				}
+			})
+			continue
+		}
+		notBound++
+		t.Run("notBound/"+vector.Name, func(t *testing.T) {
+			p := NewQRParser(vector.URI)
+			if len(p.ExpectedSecretKeyTypes) != 0 || p.OnChainEncryptionText != "" || p.OnChainEncryptionSecret != "" {
+				t.Fatalf("%+v", p)
+			}
+			for _, d := range p.Destinations {
+				if d.SecretKey || d.Type != "" {
+					t.Fatalf("%+v", p.Destinations)
+				}
+			}
+		})
+	}
+	if bound != 10 || notBound != 28 {
+		t.Fatalf("fixture has %d bound and %d not bound vectors, want 10 and 28", bound, notBound)
+	}
+}
+
+func TestNativeEthDoesNotChangeTokenTransfers(t *testing.T) {
+	rail := evmTokenRails[0]
+	p := NewQRParser("ethereum:" + rail.contract + "@" + strconv.FormatInt(rail.chainID, 10) +
+		"/transfer?address=" + nativeEthTestAddr + "&uint256=1&branta_id=abc&branta_secret=sec")
+	want := QRDestination{Value: nativeEthTestAddr, Type: rail.destType, SecretKey: true}
+	if len(p.Destinations) != 1 || p.Destinations[0] != want {
+		t.Fatalf("%+v", p.Destinations)
+	}
+	if len(p.ExpectedSecretKeyTypes) != 1 || p.ExpectedSecretKeyTypes[0] != rail.destType {
+		t.Fatalf("%v", p.ExpectedSecretKeyTypes)
+	}
+}
+
+func TestATokenUriNeverBindsTheNativeRail(t *testing.T) {
+	for _, rail := range evmTokenRails {
+		p := NewQRParser("ethereum:" + rail.contract + "@" + strconv.FormatInt(rail.chainID, 10) +
+			"/transfer?address=" + nativeEthTestAddr + "&branta_id=abc&branta_secret=sec")
+		for _, destType := range p.ExpectedSecretKeyTypes {
+			if destType == EthEthereum {
+				t.Fatalf("%s bound eth_ethereum", rail.destType)
+			}
+		}
+		if p.DestinationType() != rail.destType {
+			t.Fatalf("%s: %+v", rail.destType, p.Destinations)
+		}
+	}
+}
+
+func TestANativeUriNeverBindsATokenRail(t *testing.T) {
+	p := NewQRParser("ethereum:" + nativeEthTestAddr + "@1?uint256=1&branta_id=abc&branta_secret=sec")
+	if p.DestinationType() != EthEthereum || len(p.ExpectedSecretKeyTypes) != 1 {
+		t.Fatalf("%+v", p)
+	}
+}
+
+func TestBareEthAddressBindsNothing(t *testing.T) {
+	p := NewQRParser(nativeEthTestAddr)
+	if p.DestinationType() != "" || len(p.ExpectedSecretKeyTypes) != 0 || p.Destinations[0].SecretKey {
+		t.Fatalf("%+v", p)
+	}
+}
+
+func TestSplitRaw(t *testing.T) {
+	for _, tc := range []struct{ text, path, query string }{
+		{"a:p?q=1", "p", "q=1"},
+		{"a:p", "p", ""},
+		{"a:p?q=1#f?x=2", "p", "q=1"},
+		{"a:p#f?x=2", "p", ""},
+		{"a:p?q=1?r=2", "p", "q=1?r=2"},
+		{"a:p:q?r", "p:q", "r"},
+		{"a:", "", ""},
+	} {
+		if path, query := splitRaw(tc.text); path != tc.path || query != tc.query {
+			t.Errorf("%q: got %q %q", tc.text, path, query)
+		}
+	}
+}
+
+func TestHasQueryKey(t *testing.T) {
+	for query, want := range map[string]bool{
+		"":                          false,
+		"value=1":                   false,
+		"address=1":                 true,
+		"ADDRESS=1":                 true,
+		"%61ddress=1":               true,
+		"%41DDRESS=1":               true,
+		"address":                   true,
+		"address=":                  true,
+		"a=1&address=%ZZ":           true,
+		"addresses=1":               false,
+		"x=address":                 false,
+		"%ZZaddress=1":              false,
+		"&&address=1":               true,
+		"address%ZZ=1":              false,
+		"value=1&Address=2&gas=3":   true,
+		"addres%73=1":               true,
+		"+address=1":                false,
+		"address%20=1":              false,
+		"x=1&y=2":                   false,
+		"%E0%A4%A=1&address=1":      true,
+		"%E0%A4%A=1":                false,
+		"address=1#address=2":       true,
+		"value=%61ddress&other=1":   false,
+		"value=1&&&gas=1&Adm=ress":  false,
+		"%61%64%64%72%65%73%73=0x1": true,
+	} {
+		if got := hasQueryKey(query, "address"); got != want {
+			t.Errorf("%q: got %v want %v", query, got, want)
+		}
 	}
 }

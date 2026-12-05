@@ -206,3 +206,37 @@ func TestStagingTonExampleQRCodes(t *testing.T) {
 		})
 	}
 }
+
+// Native ETH example QR codes from the docs staging page. The payment expires 2027-12-04.
+func TestStagingNativeEthExampleQRCodes(t *testing.T) {
+	cases := []struct {
+		name   string
+		qr     string
+		status branta.VerifyStatus
+	}{
+		{"native eth", "ethereum:0x278297528c32eCa01295B0d2135984d3442ec963@1?value=10000000000000000&branta_id=5S1FWw40XxU%2FX05OI53OqGfKyOMJnLg6qqMqfCB8M8Bc1a%2B6FXhuKSeEcwr5S5w9LSGhoQqD%2FQN7NGNIeUYi%2FGU0HfpH7w%3D%3D&branta_secret=fd040b80-ffee-4407-ac47-2265b230e5cc", branta.VerifyMatch},
+		{"tampered native eth", "ethereum:0x2222222222222222222222222222222222222222@1?value=10000000000000000&branta_id=5S1FWw40XxU%2FX05OI53OqGfKyOMJnLg6qqMqfCB8M8Bc1a%2B6FXhuKSeEcwr5S5w9LSGhoQqD%2FQN7NGNIeUYi%2FGU0HfpH7w%3D%3D&branta_secret=fd040b80-ffee-4407-ac47-2265b230e5cc", branta.VerifyTampered},
+		{"bare eth address", "0x278297528c32eCa01295B0d2135984d3442ec963", branta.VerifyUnknown},
+		{"native eth without branta", "ethereum:0x278297528c32eCa01295B0d2135984d3442ec963@1?value=10000000000000000", branta.VerifyUnknown},
+		{"native eth without chain id", "ethereum:0x278297528c32eCa01295B0d2135984d3442ec963?value=10000000000000000&branta_id=5S1FWw40XxU%2FX05OI53OqGfKyOMJnLg6qqMqfCB8M8Bc1a%2B6FXhuKSeEcwr5S5w9LSGhoQqD%2FQN7NGNIeUYi%2FGU0HfpH7w%3D%3D&branta_secret=fd040b80-ffee-4407-ac47-2265b230e5cc", branta.VerifyUnknown},
+		{"native eth with an address param", "ethereum:0x278297528c32eCa01295B0d2135984d3442ec963@1?address=0x2222222222222222222222222222222222222222&value=10000000000000000&branta_id=5S1FWw40XxU%2FX05OI53OqGfKyOMJnLg6qqMqfCB8M8Bc1a%2B6FXhuKSeEcwr5S5w9LSGhoQqD%2FQN7NGNIeUYi%2FGU0HfpH7w%3D%3D&branta_secret=fd040b80-ffee-4407-ac47-2265b230e5cc", branta.VerifyUnknown},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			check(t, branta.Staging, tc.qr, tc.status)
+		})
+	}
+	// The match binds the native rail and nothing else.
+	t.Run("native eth binds only eth_ethereum", func(t *testing.T) {
+		skipIntegration(t)
+		result, err := service(branta.Staging).Verify(context.Background(), cases[0].qr, nil)
+		if err != nil || result.Status != branta.VerifyMatch || len(result.MatchedDestinations) == 0 {
+			t.Fatalf("%+v %v", result, err)
+		}
+		for _, d := range result.MatchedDestinations {
+			if d.Type != branta.EthEthereum {
+				t.Fatalf("bound %s", d.Type)
+			}
+		}
+	})
+}
