@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.7.0] - 2026-12-05
+
 ### Added
 - `EthEthereum` (`eth_ethereum`) destination type for native ETH on Ethereum mainnet. `AddPayment` encrypts it with a random secret like every other secret-key type.
 - `Verify` accepts native ETH transfer URIs: `ethereum:<0x address>@1?value=<wei>&branta_id=<id>&branta_secret=<secret>`.
