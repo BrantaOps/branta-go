@@ -8,15 +8,16 @@ import (
 // QRDestination is a single destination parsed from QR text.
 type QRDestination struct {
 	Value string
-	// Type is set when the scheme or payload names a rail: bitcoin, an
-	// ERC-681 transfer whose chain id and token contract name one, a
-	// Solana Pay transfer whose spl-token mint names one, a tron: transfer
-	// whose token contract names one, or a ton://transfer URI whose jetton
-	// master names one.
+	// Type is set when the scheme or payload names a rail: bitcoin, native ETH
+	// (ethereum:<address>@1), an ERC-681 transfer whose chain id and token
+	// contract name one, a Solana Pay transfer whose spl-token mint names one,
+	// a tron: transfer whose token contract names one, or a ton://transfer URI
+	// whose jetton master names one.
 	Type DestinationType
 	// SecretKey is true for a visible address that participates in the
-	// secret-key swap check (bitcoin path / bc / tb, an ERC-681 deposit, a
-	// Solana Pay recipient, a tron: recipient, or a ton://transfer recipient).
+	// secret-key swap check (bitcoin path / bc / tb, a native ETH recipient, an
+	// ERC-681 deposit, a Solana Pay recipient, a tron: recipient, or a
+	// ton://transfer recipient).
 	SecretKey bool
 }
 
@@ -29,14 +30,15 @@ type QRParser struct {
 	OnChainEncryptionText   string
 	OnChainEncryptionSecret string
 	// ExpectedSecretKeyTypes are the destination types this scan may decrypt.
-	// ERC-681 sets one type from the chain id and token contract. Solana Pay
-	// sets one type from the spl-token mint. tron: sets one type from the token
+	// Native ETH, ethereum:<address>@1, sets EthEthereum. ERC-681 sets one type
+	// from the chain id and token contract. Solana Pay sets one type from the
+	// spl-token mint. tron: sets one type from the token
 	// contract. ton://transfer sets one type from the jetton master. Bitcoin
 	// sets BitcoinAddress.
 	ExpectedSecretKeyTypes []DestinationType
 	// HasUnverifiableInstruction is true when the QR carries a payable
 	// instruction this SDK cannot bind to a decrypted destination. That is any
-	// value other than a bitcoin address, an ERC-681, Solana Pay, tron:, or ton://transfer token transfer, or a derived key
+	// value other than a bitcoin address, a native ETH, ERC-681, Solana Pay, tron:, or ton://transfer token transfer, or a derived key
 	// (bolt11, Ark, or silent payment), including bolt12, lno, and pay.
 	HasUnverifiableInstruction bool
 }
@@ -57,7 +59,7 @@ func NewQRParser(qrText string) QRParser {
 
 	schemeLower := strings.ToLower(scheme)
 	if schemeLower == "ethereum" || schemeLower == "solana" || schemeLower == "tron" || schemeLower == "ton" {
-		parse := parseERC681
+		parse := parseEthereum
 		switch schemeLower {
 		case "solana":
 			parse = parseSolanaPay
@@ -430,14 +432,11 @@ const tonTransferPrefix = "//transfer/"
 // the first "?" or "#", and nothing else: no trailing slash, extra path segment,
 // or other host. A missing jetton is a native Toncoin request, which is not bound.
 func parseTon(text string) (DestinationType, string, bool) {
-	_, rest, _ := strings.Cut(text, ":")
-	if !strings.HasPrefix(rest, tonTransferPrefix) {
+	path, _ := splitRaw(text)
+	if !strings.HasPrefix(path, tonTransferPrefix) {
 		return "", "", false
 	}
-	recipient := rest[len(tonTransferPrefix):]
-	if cut := strings.IndexAny(recipient, "?#"); cut >= 0 {
-		recipient = recipient[:cut]
-	}
+	recipient := path[len(tonTransferPrefix):]
 	if !isTonAddress(recipient) {
 		return "", "", false
 	}
@@ -450,6 +449,70 @@ func parseTon(text string) (DestinationType, string, bool) {
 		return "", "", false
 	}
 	return destType, recipient, true
+}
+
+// splitRaw splits the raw text once, the same way in every Branta SDK: after the
+// first ":", cut at the first "#", then split at the first "?". Nothing is
+// decoded or normalized, so the shape checks do not depend on a URL library.
+func splitRaw(text string) (path, query string) {
+	_, afterScheme, _ := strings.Cut(text, ":")
+	beforeFragment, _, _ := strings.Cut(afterScheme, "#")
+	path, query, _ = strings.Cut(beforeFragment, "?")
+	return path, query
+}
+
+// hasQueryKey is true when a raw query has key, in any letter case, with any
+// value, even an empty or malformed one. A key that does not percent-decode is
+// compared as written.
+func hasQueryKey(query, key string) bool {
+	for _, part := range strings.Split(query, "&") {
+		rawKey, _, _ := strings.Cut(part, "=")
+		decoded, err := url.PathUnescape(rawKey)
+		if err != nil {
+			decoded = rawKey
+		}
+		if strings.ToLower(decoded) == key {
+			return true
+		}
+	}
+	return false
+}
+
+// nativeEthRecipient returns the recipient when path is exactly
+// "<0x address>@1": a lowercase "0x", 40 hex digits in any case, and "@1". "0X"
+// is not bound.
+func nativeEthRecipient(path string) (string, bool) {
+	const recipientLen = 42
+	if len(path) != recipientLen+len("@1") || path[:2] != "0x" || !allASCIIHex(path[2:recipientLen]) || path[recipientLen:] != "@1" {
+		return "", false
+	}
+	return path[:recipientLen], true
+}
+
+// parseNativeEth reads native ETH, "ethereum:<recipient>@1". The chain id is part
+// of the type, and there is no contract or function. The shape is checked on the
+// raw path, so a function ("/transfer"), a leading slash, ";" parameters, an ENS
+// name, a percent-encoded character, and any other chain are not bound. An
+// "address" query key is not bound either: the recipient is the path, and a
+// wallet might read that key as the recipient.
+func parseNativeEth(path, query string) (DestinationType, string, bool) {
+	recipient, ok := nativeEthRecipient(path)
+	if !ok || hasQueryKey(query, "address") {
+		return "", "", false
+	}
+	return EthEthereum, recipient, true
+}
+
+// parseEthereum reads an ethereum: URI, either a native transfer or an ERC-681
+// token transfer. The raw path tells them apart: a path of exactly
+// "<0x address>@1" is native and is decided there, bound or not, and never
+// reaches the token parser.
+func parseEthereum(text string) (DestinationType, string, bool) {
+	path, query := splitRaw(text)
+	if _, native := nativeEthRecipient(path); native {
+		return parseNativeEth(path, query)
+	}
+	return parseERC681(text)
 }
 
 // parseERC681 reads an ERC-681 token transfer. The chain id and contract select

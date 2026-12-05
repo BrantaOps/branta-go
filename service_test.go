@@ -1593,3 +1593,161 @@ func TestTonWithoutBrantaParamsIsUnknownWithoutAGet(t *testing.T) {
 		wantStatus(t, verifyQR(t, client, nil, qr), VerifyUnknown, qr)
 	}
 }
+
+// ---- Native ETH
+
+// The native ETH test address is not used by any other fake-encryptor table.
+const (
+	ethEthereumAddr     = "0x71C7656EC7ab88b098defB751B7401B5f6d8976F"
+	ethSwappedRecipient = "0x2546BcD3c84621e976D8185a91A922aE77ECEc30"
+)
+
+// ethURI builds a native ETH URI as a wallet would show it. extra is a query
+// prefix that already ends in "&", and chain is the text after the recipient.
+func ethURI(recipient, encrypted, secret, extra, chain string) string {
+	return "ethereum:" + recipient + chain + "?" + extra + "branta_id=" + encrypted + "&branta_secret=" + secret
+}
+
+func nativeEthLookup(recipient string) string {
+	return ethURI(recipient, "enc-eth", "the-secret", "value=1000000000000000000&", "@1")
+}
+
+func TestAddPaymentEncryptsEthEthereumWithSecret(t *testing.T) {
+	client := &mockClient{}
+	// An opaque ciphertext, so the plaintext check below means something.
+	aes := &mockAES{encryptFn: func(value, secret string, _ bool) (string, error) {
+		return "cipher(" + strconv.Itoa(len(value)) + "," + secret + ")", nil
+	}}
+	payment := Payment{Destinations: []Destination{{Value: ethEthereumAddr, Type: EthEthereum, ID: "zk-1"}}}
+	added, err := svc(client, aes, &mockSecrets{values: []string{"eth-secret"}}).AddPayment(context.Background(), payment, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if payment.Destinations[0].Value != ethEthereumAddr {
+		t.Fatal("caller mutated")
+	}
+	posted := client.posted[0].Destinations[0]
+	if posted.Value != "cipher(42,eth-secret)" || posted.Type != EthEthereum || added.Secret != "eth-secret" {
+		t.Fatalf("%+v %s", posted, added.Secret)
+	}
+	// The request body carries the ciphertext and never the address, in any letter case.
+	body, err := json.Marshal(client.posted[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.ToLower(string(body)), strings.ToLower(ethEthereumAddr)) {
+		t.Fatalf("plaintext address in %s", body)
+	}
+}
+
+func TestNativeEthUriMatchesAndReturnsEthEthereum(t *testing.T) {
+	client := freshClient(encDest("cipher", "zk", EthEthereum))
+	aes := decryptTable(map[string]string{"cipher": ethEthereumAddr})
+	result := verifyQR(t, client, aes, nativeEthLookup(ethEthereumAddr))
+	wantStatus(t, result, VerifyMatch, "native eth")
+	wantTypes(t, matchedTypes(result), EthEthereum)
+	if result.MatchedDestinations[0].Value != ethEthereumAddr || result.MatchedDestinations[0].IsEncrypted {
+		t.Fatalf("%+v", result.MatchedDestinations)
+	}
+	// The lookup sends the ciphertext id only. The address and the secret never reach the client.
+	if len(client.getCalls) != 1 || client.getCalls[0] != "enc-eth" {
+		t.Fatal(client.getCalls)
+	}
+	sent := strings.ToLower(strings.Join(client.getCalls, ","))
+	if strings.Contains(sent, strings.ToLower(ethEthereumAddr)) || strings.Contains(sent, "the-secret") {
+		t.Fatal(sent)
+	}
+}
+
+func TestNativeEthAmountAndGasAreNotPartOfTheMatch(t *testing.T) {
+	for _, extra := range []string{"", "value=999999&", "gas=21000&", "gasLimit=1&", "gasPrice=1&", "uint256=1&"} {
+		client := freshClient(encDest("cipher", "zk", EthEthereum))
+		aes := decryptTable(map[string]string{"cipher": ethEthereumAddr})
+		result := verifyQR(t, client, aes, ethURI(ethEthereumAddr, "enc", "the-secret", extra, "@1"))
+		wantStatus(t, result, VerifyMatch, "extra "+extra)
+	}
+}
+
+func TestNativeEthRecipientDifferingOnlyByCaseIsAMatch(t *testing.T) {
+	aes := decryptTable(map[string]string{"cipher": ethEthereumAddr})
+	for _, scanned := range []string{strings.ToLower(ethEthereumAddr), "0x" + strings.ToUpper(ethEthereumAddr[2:])} {
+		result := verifyQR(t, freshClient(encDest("cipher", "zk", EthEthereum)), aes, nativeEthLookup(scanned))
+		wantStatus(t, result, VerifyMatch, scanned)
+		wantTypes(t, matchedTypes(result), EthEthereum)
+	}
+}
+
+func TestNativeEthSwappedRecipientIsTampered(t *testing.T) {
+	aes := decryptTable(map[string]string{"cipher": ethEthereumAddr})
+	result := verifyQR(t, freshClient(encDest("cipher", "zk", EthEthereum)), aes, nativeEthLookup(ethSwappedRecipient))
+	wantStatus(t, result, VerifyTampered, "swapped")
+	if len(result.MatchedDestinations) != 0 {
+		t.Fatalf("%+v", result.MatchedDestinations)
+	}
+}
+
+func TestNativeEthSchemeAndKeysAreCaseInsensitive(t *testing.T) {
+	aes := decryptTable(map[string]string{"cipher": ethEthereumAddr})
+	for _, qr := range []string{
+		"ETHEREUM:" + ethEthereumAddr + "@1?VALUE=1&Branta_Id=enc&BRANTA_SECRET=the-secret",
+		"Ethereum:" + ethEthereumAddr + "@1?Value=1&branta_id=enc&Branta_Secret=the-secret",
+	} {
+		result := verifyQR(t, freshClient(encDest("cipher", "zk", EthEthereum)), aes, qr)
+		wantStatus(t, result, VerifyMatch, qr)
+		wantTypes(t, matchedTypes(result), EthEthereum)
+	}
+}
+
+func TestANativeEthScanDecryptsOnlyTheNativeRail(t *testing.T) {
+	aes := decryptTable(map[string]string{"cipher-eth": ethEthereumAddr, "cipher-usdt": usdtEthereumAddr})
+	result := verifyQR(t, freshClient(
+		encDest("cipher-usdt", "zk-usdt", UsdtEthereum),
+		encDest("cipher-eth", "zk-eth", EthEthereum),
+	), aes, nativeEthLookup(ethEthereumAddr))
+	wantStatus(t, result, VerifyMatch, "multi-rail")
+	dests := result.Payments[0].Destinations
+	if !dests[0].IsEncrypted || dests[1].IsEncrypted {
+		t.Fatalf("%+v", dests)
+	}
+	wantTypes(t, matchedTypes(result), EthEthereum)
+}
+
+func TestNativeEthWhenOnlyAnotherRailIsPostedIsUnknown(t *testing.T) {
+	aes := decryptTable(map[string]string{"cipher-usdt": ethEthereumAddr})
+	result := verifyQR(t, freshClient(encDest("cipher-usdt", "zk-usdt", UsdtEthereum)), aes, nativeEthLookup(ethEthereumAddr))
+	wantStatus(t, result, VerifyUnknown, "other rail only")
+	if len(result.MatchedDestinations) != 0 {
+		t.Fatalf("%+v", result.MatchedDestinations)
+	}
+}
+
+func TestNativeEthFormsThatDoNotBindAreUnknownWithoutAGet(t *testing.T) {
+	client := &mockClient{getFn: func(string) ([]Payment, error) {
+		t.Fatal("must not GET")
+		return nil, nil
+	}}
+	aes := &mockAES{decryptFn: func(string, string) (string, error) {
+		t.Fatal("must not decrypt")
+		return "", nil
+	}}
+	for name, qr := range map[string]string{
+		"no chain id":          ethURI(ethEthereumAddr, "enc", "the-secret", "", ""),
+		"another chain":        ethURI(ethEthereumAddr, "enc", "the-secret", "", "@137"),
+		"zero-padded chain":    ethURI(ethEthereumAddr, "enc", "the-secret", "", "@01"),
+		"a function":           ethURI(ethEthereumAddr, "enc", "the-secret", "", "@1/transfer"),
+		"an address param":     ethURI(ethEthereumAddr, "enc", "the-secret", "address="+ethSwappedRecipient+"&", "@1"),
+		"an ENS name":          ethURI("vitalik.eth", "enc", "the-secret", "", "@1"),
+		"a pay- prefix":        ethURI("pay-"+ethEthereumAddr, "enc", "the-secret", "", "@1"),
+		"without Branta":       "ethereum:" + ethEthereumAddr + "@1?value=1",
+		"only a branta_id":     "ethereum:" + ethEthereumAddr + "@1?branta_id=enc",
+		"only a secret":        "ethereum:" + ethEthereumAddr + "@1?branta_secret=the-secret",
+		"a bare 0x address":    ethEthereumAddr,
+		"a legacy eth: scheme": "eth:" + ethEthereumAddr + "@1?branta_id=enc&branta_secret=the-secret",
+	} {
+		result, err := svc(client, aes, nil).Verify(context.Background(), qr, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantStatus(t, result, VerifyUnknown, name)
+	}
+}
