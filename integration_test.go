@@ -240,3 +240,41 @@ func TestStagingNativeEthExampleQRCodes(t *testing.T) {
 		}
 	})
 }
+
+// Shared-key brand examples from the docs (staging only). Both expire 2027-12-05 and need
+// regenerating then. The brand is the main card and the publishing platform comes back as
+// ParentPlatform.
+const (
+	stagingBrandWithLogo = "bitcoin:bc1qgw3dzmhnyvcswc9r0v0z0ajtp8ulm4nuyeahwr?branta_id=DKc5dg1kCGEdiIO27S4p2aVKOKL804Kv3p6BslsE52o7cZkJHQj0h3%2F96w11k%2BlReBoVQRdU5jAeLvlqBb7gIjxqfBS3Rw%3D%3D&branta_secret=83e36aa5-f69d-47a3-9a9a-e6297d670f6f"
+	stagingBrandNameOnly = "bitcoin:bc1qgw3dzmhnyvcswc9r0v0z0ajtp8ulm4nuyeahwr?branta_id=koSht6T6MwZACBxEBXrBLNP7jyhQe47B6NdpJgRr%2BdjKkMAcK7LKNcDU65Bi%2FcK26FiDQoe1CI2CVvBPeZj3GnaWMIS3%2Fg%3D%3D&branta_secret=cef631fe-6d2a-491c-8c90-811325276a7f"
+)
+
+func onlyStagingPayment(t *testing.T, uri string) branta.Payment {
+	t.Helper()
+	skipIntegration(t)
+	result, err := service(branta.Staging).Verify(context.Background(), uri, nil)
+	if err != nil || result.Status != branta.VerifyMatch || len(result.Payments) != 1 {
+		t.Fatalf("%+v %v", result, err)
+	}
+	return result.Payments[0]
+}
+
+func TestStagingBrandWithALogoIsTheMainCardWithBrantaAsTheParent(t *testing.T) {
+	payment := onlyStagingPayment(t, stagingBrandWithLogo)
+	if payment.Platform != "Acme Coffee" ||
+		!strings.HasPrefix(payment.PlatformLogoURL, "https://staging.guardrail.branta.pro/") ||
+		payment.PlatformLogoLightURL != "" ||
+		payment.ParentPlatform == nil || payment.ParentPlatform.Name != "Branta" {
+		t.Fatalf("%+v", payment)
+	}
+}
+
+func TestStagingBrandWithANameOnlyHasNoLogoAndDoesNotBorrowTheParentLogo(t *testing.T) {
+	payment := onlyStagingPayment(t, stagingBrandNameOnly)
+	if payment.Platform != "Acme Tea" ||
+		payment.PlatformLogoURL != "" ||
+		payment.PlatformLogoLightURL != "" ||
+		payment.ParentPlatform == nil || payment.ParentPlatform.Name != "Branta" {
+		t.Fatalf("%+v", payment)
+	}
+}
