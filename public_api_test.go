@@ -96,6 +96,9 @@ func TestConsumerTypesAreReachable(t *testing.T) {
 	if string(branta.EthEthereum) != "eth_ethereum" {
 		t.Fatal(branta.EthEthereum)
 	}
+	if string(branta.SparkInvoice) != "spark_invoice" {
+		t.Fatal(branta.SparkInvoice)
+	}
 	if string(branta.UsdtBase) != "usdt_base" || string(branta.UsdcArbitrum) != "usdc_arbitrum" {
 		t.Fatal(branta.UsdtBase, branta.UsdcArbitrum)
 	}

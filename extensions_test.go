@@ -1,6 +1,9 @@
 package branta
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestIsBolt11CaseInsensitivePrefixes(t *testing.T) {
 	for _, v := range []string{"lnbc1...", "LNBC1...", "lntb1...", "LNTB1...", "lnbcrt1...", "LNBCRT1..."} {
@@ -47,6 +50,41 @@ func TestDerivedKeyTypeOnlyBolt11ArkSilentPayment(t *testing.T) {
 	}
 	if DerivedKeyType("sp1...") != SilentPayment {
 		t.Fatal("sp")
+	}
+}
+
+func TestDerivedKeyTypeSparkInvoice(t *testing.T) {
+	invoice := "spark1p" + strings.Repeat("q", 150)
+	if DerivedKeyType(invoice) != SparkInvoice {
+		t.Fatal(invoice)
+	}
+	if DerivedKeyType(strings.ToUpper(invoice)) != SparkInvoice {
+		t.Fatal("uppercase")
+	}
+	// A Spark address is an identity key, 68 to 70 characters, and is not an invoice.
+	if got := DerivedKeyType("spark1pgssyuuuhnrrdjswal5c3s3rafw9w3y5dd4cjy3duxlf7hjzkp0rqx6dj6mrhu"); got != "" {
+		t.Fatal(got)
+	}
+}
+
+func TestIsSparkInvoicePrefixesLengthAndCharset(t *testing.T) {
+	for _, prefix := range []string{"spark1", "sparkrt1", "sparkt1", "sparks1", "sparkl1"} {
+		if !IsSparkInvoice(prefix + strings.Repeat("q", 120)) {
+			t.Fatal(prefix)
+		}
+	}
+	// spark1 is 6 characters, so 94 q's is 100 and 95 q's is 101.
+	if IsSparkInvoice("spark1" + strings.Repeat("q", 94)) {
+		t.Fatal("100 characters is not an invoice")
+	}
+	if !IsSparkInvoice("spark1" + strings.Repeat("q", 95)) {
+		t.Fatal("101 characters is an invoice")
+	}
+	if IsSparkInvoice("spark1"+strings.Repeat("q", 120)+"b") ||
+		IsSparkInvoice("sparkx1"+strings.Repeat("q", 120)) ||
+		IsSparkInvoice("spark"+strings.Repeat("q", 120)) ||
+		IsSparkInvoice("") {
+		t.Fatal("rejected shape was accepted")
 	}
 }
 

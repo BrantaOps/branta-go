@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BrantaOps/branta-go/v4"
 )
@@ -471,6 +472,53 @@ func TestStagingAnEthereumScanDoesNotBindAPolygonOnlyPayment(t *testing.T) {
 	correct, err := svc.Verify(ctx, transferURI(t, branta.UsdtPolygon, address, encrypted, added.Secret), nil)
 	if err != nil || correct.Status != branta.VerifyMatch {
 		t.Fatalf("correct: %+v %v", correct, err)
+	}
+}
+
+// sparkLiveSeq keeps two invoices generated in the same nanosecond distinct.
+var sparkLiveSeq uint64
+
+// sparkLiveInvoice is long enough to be an invoice and uses only Bech32 characters.
+// b, i, o, and 1 are not in that set, so the tail is drawn from it directly.
+func sparkLiveInvoice() string {
+	const charset = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+	sparkLiveSeq++
+	n := uint64(time.Now().UnixNano()) ^ (sparkLiveSeq << 17)
+	tail := make([]byte, 16)
+	for i := range tail {
+		tail[i] = charset[n%32]
+		n /= 32
+	}
+	return "spark1" + strings.Repeat("q", 100) + string(tail)
+}
+
+func TestStagingSparkInvoiceRoundTrip(t *testing.T) {
+	skipLiveWrite(t)
+	svc := service(branta.Staging)
+	ctx := context.Background()
+	invoice := sparkLiveInvoice()
+	other := sparkLiveInvoice()
+
+	added, err := svc.AddPayment(ctx, branta.NewPaymentBuilder().
+		AddDestination(invoice, branta.SparkInvoice).SetTTL(180).Build(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	posted := added.Payment.Destinations[0]
+	if posted.Type != branta.SparkInvoice || posted.Value == invoice {
+		t.Fatalf("%+v", posted)
+	}
+
+	match, err := svc.Verify(ctx, invoice, nil)
+	if err != nil || match.Status != branta.VerifyMatch ||
+		len(match.MatchedDestinations) != 1 || match.MatchedDestinations[0].Type != branta.SparkInvoice ||
+		match.MatchedDestinations[0].Value != invoice {
+		t.Fatalf("%+v %v", match, err)
+	}
+	// A different invoice is a different derived lookup, so it is unknown.
+	miss, err := svc.Verify(ctx, other, nil)
+	if err != nil || miss.Status != branta.VerifyUnknown {
+		t.Fatalf("%+v %v", miss, err)
 	}
 }
 

@@ -25,9 +25,46 @@ func IsSilentPayment(value string) bool {
 	return strings.HasPrefix(lower, "sp1") || strings.HasPrefix(lower, "tsp1")
 }
 
-// DerivedKeyType returns bolt11, Ark, or silent payment for value, or empty.
-// A bolt11, Ark address, or silent payment is encrypted with a key derived
-// from the value. Other BIP21 extras are empty. They are not destination types.
+// sparkInvoiceMinLength is the shortest length of a Spark invoice. A Spark
+// address is 68 to 70 characters and has no signature. The shortest signed
+// invoice is well over 150.
+const sparkInvoiceMinLength = 101
+
+// sparkInvoicePrefixes are the five Spark network prefixes, lowercase: mainnet,
+// regtest, testnet, signet, and local.
+var sparkInvoicePrefixes = []string{"spark1", "sparkrt1", "sparkt1", "sparks1", "sparkl1"}
+
+// bech32Charset is every character a Bech32 data part may use, lowercase.
+const bech32Charset = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+
+// IsSparkInvoice reports whether value is a signed Spark invoice (sats or a
+// Spark token): one of the five Spark network prefixes, then only Bech32
+// characters, in any letter case, and at least 101 characters. A Spark address,
+// which is only an identity key, is not one. The checksum and signature are the
+// wallet's job and are not checked here.
+func IsSparkInvoice(value string) bool {
+	if len(value) < sparkInvoiceMinLength {
+		return false
+	}
+	lower := strings.ToLower(value)
+	for _, prefix := range sparkInvoicePrefixes {
+		if !strings.HasPrefix(lower, prefix) {
+			continue
+		}
+		for i := len(prefix); i < len(lower); i++ {
+			if strings.IndexByte(bech32Charset, lower[i]) < 0 {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// DerivedKeyType returns bolt11, Ark, silent payment, or Spark invoice for
+// value, or empty. A bolt11, Ark address, silent payment, or Spark invoice is
+// encrypted with a key derived from the value. Other BIP21 extras are empty.
+// They are not destination types.
 func DerivedKeyType(value string) DestinationType {
 	if IsBolt11(value) {
 		return Bolt11
@@ -38,12 +75,15 @@ func DerivedKeyType(value string) DestinationType {
 	if IsSilentPayment(value) {
 		return SilentPayment
 	}
+	if IsSparkInvoice(value) {
+		return SparkInvoice
+	}
 	return ""
 }
 
 // ToNormalizedHash returns SHA-256(lowercase(value)) as 64-char uppercase hex.
-// This is the AES secret for a derived-key destination (bolt11, Ark, or silent
-// payment). A case mismatch here breaks cross-SDK payment lookups.
+// This is the AES secret for a derived-key destination (bolt11, Ark, silent
+// payment, or Spark invoice). A case mismatch here breaks cross-SDK payment lookups.
 func ToNormalizedHash(value string) string {
 	sum := sha256.Sum256([]byte(strings.ToLower(value)))
 	return strings.ToUpper(hex.EncodeToString(sum[:]))

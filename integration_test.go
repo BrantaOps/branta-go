@@ -207,6 +207,30 @@ func TestStagingTonExampleQRCodes(t *testing.T) {
 	}
 }
 
+// Spark invoice example from the docs staging page. The payment expires 2027-12-06.
+// A Spark address is only an identity key, so it is never looked up.
+func TestStagingSparkInvoiceExampleQRCodes(t *testing.T) {
+	const (
+		sparkInvoice = "spark1pgssynwnuajy2r67vwxc9uur5zx5l6rnpx2k6mkk5nzdmxx35fve2u5gzf2ssqgjzqq6yjrrzlq8q54wj53nhqakktjz5r2ev4kxcmmhypmk7unvvssr5psgelzd9kqxrg5q5gpjqmynkf9y6x82r8g2ngsnyp9093l8ffk3d36ntnzax0k2ftg7egfqgqta0pqp5sqvrjekqrz3wket4dtskkx6dh6cqea7zmqhnej0yfn9ja0ak3cnh4cct87xns376p3ecu86tulkzd2yp5d25mmwvvzk44m790nrkfvpvwrd8jv"
+		sparkAddress = "spark1pgssyuuuhnrrdjswal5c3s3rafw9w3y5dd4cjy3duxlf7hjzkp0rqx6dj6mrhu"
+	)
+	t.Run("spark invoice", func(t *testing.T) {
+		skipIntegration(t)
+		result, err := service(branta.Staging).Verify(context.Background(), sparkInvoice, nil)
+		if err != nil || result.Status != branta.VerifyMatch || len(result.MatchedDestinations) != 1 ||
+			result.MatchedDestinations[0].Type != branta.SparkInvoice ||
+			result.MatchedDestinations[0].Value != sparkInvoice {
+			t.Fatalf("%+v %v", result, err)
+		}
+	})
+	t.Run("uppercase spark invoice", func(t *testing.T) {
+		check(t, branta.Staging, strings.ToUpper(sparkInvoice), branta.VerifyMatch)
+	})
+	t.Run("spark address", func(t *testing.T) {
+		check(t, branta.Staging, sparkAddress, branta.VerifyUnknown)
+	})
+}
+
 // Native ETH example QR codes from the docs staging page. The payment expires 2027-12-04.
 func TestStagingNativeEthExampleQRCodes(t *testing.T) {
 	cases := []struct {
