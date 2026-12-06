@@ -39,7 +39,7 @@ type QRParser struct {
 	// HasUnverifiableInstruction is true when the QR carries a payable
 	// instruction this SDK cannot bind to a decrypted destination. That is any
 	// value other than a bitcoin address, a native ETH, ERC-681, Solana Pay, tron:, or ton://transfer token transfer, or a derived key
-	// (bolt11, Ark, or silent payment), including bolt12, lno, and pay.
+	// (bolt11, Ark, silent payment, or Spark invoice), including bolt12, lno, and pay.
 	HasUnverifiableInstruction bool
 }
 
@@ -289,6 +289,9 @@ func detectPlainTextType(value string) DestinationType {
 	}
 	if IsSilentPayment(value) {
 		return SilentPayment
+	}
+	if IsSparkInvoice(value) {
+		return SparkInvoice
 	}
 	lower := strings.ToLower(value)
 	if strings.HasPrefix(value, "1") || strings.HasPrefix(value, "3") ||

@@ -30,7 +30,7 @@ func (e *RequestFailedError) Error() string {
 
 // UnsupportedDestinationTypeError is returned when AddPayment is asked to
 // encrypt a value that is not a supported DestinationType (bitcoin, bolt11,
-// Ark, silent payment, or a stablecoin rail).
+// Ark, silent payment, Spark invoice, or a stablecoin rail).
 type UnsupportedDestinationTypeError struct {
 	Type DestinationType
 }

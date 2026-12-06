@@ -34,6 +34,7 @@ const (
 	Bolt11         DestinationType = "bolt11"
 	ArkAddress     DestinationType = "ark_address"
 	SilentPayment  DestinationType = "silent_payment"
+	SparkInvoice   DestinationType = "spark_invoice"
 	UsdtPolygon    DestinationType = "usdt_polygon"
 	UsdcPolygon    DestinationType = "usdc_polygon"
 	UsdtEthereum   DestinationType = "usdt_ethereum"
