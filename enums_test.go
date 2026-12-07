@@ -32,6 +32,7 @@ func TestDestinationTypeWireFormatIsExact(t *testing.T) {
 		{Bolt11, "bolt11"},
 		{ArkAddress, "ark_address"},
 		{SilentPayment, "silent_payment"},
+		{SparkInvoice, "spark_invoice"},
 		{UsdtPolygon, "usdt_polygon"},
 		{UsdcPolygon, "usdc_polygon"},
 		{UsdtEthereum, "usdt_ethereum"},
@@ -48,8 +49,8 @@ func TestDestinationTypeWireFormatIsExact(t *testing.T) {
 		{UsdcArbitrum, "usdc_arbitrum"},
 		{EthEthereum, "eth_ethereum"},
 	}
-	if len(cases) != 19 {
-		t.Fatalf("expected 19 destination types, got %d", len(cases))
+	if len(cases) != 20 {
+		t.Fatalf("expected 20 destination types, got %d", len(cases))
 	}
 	for _, tc := range cases {
 		if string(tc.variant) != tc.expected {
@@ -246,7 +247,7 @@ func TestIsSecretKeyAddressTypeCoversBitcoinEVMRailsAndPostOnlyTypes(t *testing.
 			t.Fatal(rail.destType)
 		}
 	}
-	for _, nonSecret := range []DestinationType{Bolt11, ArkAddress, SilentPayment} {
+	for _, nonSecret := range []DestinationType{Bolt11, ArkAddress, SilentPayment, SparkInvoice} {
 		if isSecretKeyAddressType(nonSecret) {
 			t.Fatal(nonSecret)
 		}

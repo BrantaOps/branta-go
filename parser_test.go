@@ -1089,6 +1089,119 @@ func TestSplitRaw(t *testing.T) {
 	}
 }
 
+// ---- Spark invoices
+
+const sparkInvoiceFixture = "testdata/spark-invoices.json"
+
+type sparkParseVector struct {
+	Name  string  `json:"name"`
+	Input string  `json:"input"`
+	Type  *string `json:"type"`
+	Value string  `json:"value"`
+}
+
+type sparkCryptoVector struct {
+	Name        string `json:"name"`
+	Invoice     string `json:"invoice"`
+	Secret      string `json:"secret"`
+	LookupValue string `json:"lookupValue"`
+}
+
+// loadSparkInvoices reads the vector list shared by every Branta SDK. Each SDK
+// keeps a copy and must agree on every vector.
+func loadSparkInvoices(t *testing.T) (parse []sparkParseVector, crypto []sparkCryptoVector) {
+	t.Helper()
+	raw, err := os.ReadFile(sparkInvoiceFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Parse  []sparkParseVector  `json:"parse"`
+		Crypto []sparkCryptoVector `json:"crypto"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil {
+		t.Fatal(err)
+	}
+	if len(file.Parse) != 22 || len(file.Crypto) != 2 {
+		t.Fatalf("parse=%d crypto=%d", len(file.Parse), len(file.Crypto))
+	}
+	return file.Parse, file.Crypto
+}
+
+func TestSparkInvoiceParseVectors(t *testing.T) {
+	parse, _ := loadSparkInvoices(t)
+	for _, vector := range parse {
+		vector := vector
+		t.Run(vector.Name, func(t *testing.T) {
+			p := NewQRParser(vector.Input)
+			dest, ok := p.Destination()
+			if !ok || dest != vector.Value {
+				t.Fatalf("dest %q ok=%v", dest, ok)
+			}
+			want := DestinationType("")
+			if vector.Type != nil {
+				want = DestinationType(*vector.Type)
+			}
+			if p.DestinationType() != want {
+				t.Fatalf("type %q", p.DestinationType())
+			}
+			// A Spark invoice is looked up from the value. It carries no Branta params and no secret-key address.
+			if len(p.ExpectedSecretKeyTypes) != 0 || p.IsOnChainZk() || p.HasUnverifiableInstruction {
+				t.Fatalf("%+v", p)
+			}
+			if len(p.Destinations) != 1 || p.Destinations[0].SecretKey {
+				t.Fatalf("%+v", p.Destinations)
+			}
+		})
+	}
+}
+
+// sparkSampleInvoice is long enough to be an invoice and uses only Bech32 characters.
+func sparkSampleInvoice() string {
+	return "spark1" + strings.Repeat("q", 100)
+}
+
+func TestSparkInvoiceBindsByValueFormatInDerivedKeySlots(t *testing.T) {
+	invoice := sparkSampleInvoice()
+	// lightning: names bolt11 only. A Spark invoice there stays untyped on the
+	// destination and is still a derived key, so Verify looks it up by format.
+	scheme := NewQRParser("lightning:" + invoice)
+	dest, _ := scheme.Destination()
+	if dest != invoice || scheme.DestinationType() != "" || DerivedKeyType(dest) != SparkInvoice {
+		t.Fatalf("%+v derived=%s", scheme, DerivedKeyType(dest))
+	}
+	if scheme.HasUnverifiableInstruction || len(scheme.ExpectedSecretKeyTypes) != 0 {
+		t.Fatalf("%+v", scheme)
+	}
+
+	for _, param := range []string{"lightning", "ark", "silent_payment", "sp"} {
+		p := NewQRParser("bitcoin:bc1qmerchant?" + param + "=" + invoice)
+		if len(p.Destinations) != 2 || p.HasUnverifiableInstruction {
+			t.Fatalf("%s: %+v", param, p)
+		}
+		if p.Destinations[1].Value != invoice || p.Destinations[1].Type != SparkInvoice || p.Destinations[1].SecretKey {
+			t.Fatalf("%s: %+v", param, p.Destinations)
+		}
+	}
+}
+
+func TestSparkParamOnBitcoinURIIsIgnored(t *testing.T) {
+	invoice := sparkSampleInvoice()
+	withAddress := NewQRParser("bitcoin:bc1qmerchant?spark=" + invoice)
+	if len(withAddress.Destinations) != 1 || withAddress.Destinations[0].Value != "bc1qmerchant" ||
+		withAddress.Destinations[0].Type != BitcoinAddress || withAddress.HasUnverifiableInstruction {
+		t.Fatalf("%+v", withAddress)
+	}
+	// No address and only a spark param: nothing payable is bound.
+	bare := NewQRParser("bitcoin:?spark=" + invoice)
+	if len(bare.Destinations) != 1 || bare.Destinations[0].Value != "" || bare.Destinations[0].Type != BitcoinAddress {
+		t.Fatalf("%+v", bare.Destinations)
+	}
+	if bare.HasUnverifiableInstruction {
+		t.Fatal("spark param is not an instruction")
+	}
+}
+
 func TestHasQueryKey(t *testing.T) {
 	for query, want := range map[string]bool{
 		"":                          false,
