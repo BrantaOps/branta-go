@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BrantaOps/branta-go/v4"
+	"github.com/BrantaOps/branta-go/v5"
 )
 
 // Live staging AddPayment → Verify for every rail. Skipped unless

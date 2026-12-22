@@ -7,7 +7,7 @@ Status handling and parent platforms are in the [developer docs](https://develop
 ## Install
 
 ```bash
-go get github.com/BrantaOps/branta-go/v4
+go get github.com/BrantaOps/branta-go/v5
 ```
 
 ## Send
@@ -77,3 +77,32 @@ service := branta.NewBrantaService(branta.BrantaApiOptions{
     HMACSecret:  "<secret>",
 })
 ```
+
+### API key and environment
+
+New keys start with `branta_live_` (production) or `branta_staging_` (staging). If the key's prefix does not match the `Environment` you set, `AddPayment` returns an `*APIKeyWrongEnvironmentError` before sending anything, and `IsAPIKeyValid` returns `false` with no request. Match it with `errors.Is(err, branta.ErrAPIKeyWrongEnvironment)`. Its `Reason()` is `"api_key_wrong_environment"`, the same in every Branta SDK. Keys issued before prefixes existed have none and are not checked. An unset `Environment` is staging.
+
+### Timeout
+
+Each HTTP call stops waiting after 30 seconds. Set `Timeout` in the options you pass to `NewBrantaService` to change that. Zero or negative means 30 seconds. A lookup that times out is `VerifyIncomplete`. A post that times out returns an error. To limit one call, pass a context with a deadline.
+
+```go
+service := branta.NewBrantaService(branta.BrantaApiOptions{
+    Environment: branta.Production,
+    APIKey:      "<api-key>",
+    Timeout:     10 * time.Second,
+})
+```
+
+## Upgrading from 4.x
+
+5.0 has four breaking changes. Nothing else in the public API changed, and the wire format is the same.
+
+1. **The module path is `/v5`.** Run `go get github.com/BrantaOps/branta-go/v5` and change your imports from `github.com/BrantaOps/branta-go/v4` to `github.com/BrantaOps/branta-go/v5`.
+2. **`ChildPlatform` is gone.** Replace `SetChildPlatform(...)` with `SetBrand(...)`, and read `Payment.Brand` instead of `Payment.ChildPlatform`. The SDK no longer reads `child_platform` from a response.
+3. **New API hosts.** `Production` and `Staging` now use `https://api.branta.pro` and `https://api.staging.branta.pro`. If you allow-list outbound hosts, add them. If you sign requests yourself, sign the host you send to. `VerifyURL` and hosted logo URLs carry the new host. The old hosts keep serving the API.
+4. **API keys are checked against the environment.** A key that starts with `branta_live_`, `branta_staging_` or `branta_dev_` must match the `Environment` you set. A mismatch returns `*APIKeyWrongEnvironmentError` from `AddPayment`, and `IsAPIKeyValid` returns `false`, with no request sent. Keys without a prefix are not checked. Use a production key with `Production` and a staging key with `Staging`.
+
+New and optional: `Timeout` in `BrantaApiOptions`.
+
+[Changelog](CHANGELOG.md)

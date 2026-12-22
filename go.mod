@@ -1,4 +1,4 @@
-module github.com/BrantaOps/branta-go/v4
+module github.com/BrantaOps/branta-go/v5
 
 go 1.22
 

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/BrantaOps/branta-go/v4"
+	"github.com/BrantaOps/branta-go/v5"
 )
 
 // Extra live staging POST→GET combinations. Skipped unless

@@ -63,13 +63,6 @@ func (b *PaymentBuilder) SetBrand(name, logoURL, logoLightURL string) *PaymentBu
 	return b
 }
 
-// SetChildPlatform is the old name for SetBrand and delegates to it.
-//
-// Deprecated: Use SetBrand.
-func (b *PaymentBuilder) SetChildPlatform(name, logoURL, logoLightURL string) *PaymentBuilder {
-	return b.SetBrand(name, logoURL, logoLightURL)
-}
-
 // Build returns the constructed Payment.
 func (b *PaymentBuilder) Build() Payment {
 	return b.payment

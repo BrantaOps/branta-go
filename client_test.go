@@ -235,7 +235,6 @@ func TestGetPaymentsCatchesMismatchedBrandLogoURLs(t *testing.T) {
 	}{
 		"brand logo_url":       {`[{"brand": {"logo_url": "https://evil.example.com/logo.png"}}]`, "brand.logo_url"},
 		"brand logo_light_url": {`[{"brand": {"logo_light_url": "https://evil.example.com/logo-light.png"}}]`, "brand.logo_light_url"},
-		"child_platform alias": {`[{"child_platform": {"logo_url": "https://evil.example.com/logo.png"}}]`, "brand.logo_url"},
 	}
 	for name, tc := range cases {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -250,6 +249,20 @@ func TestGetPaymentsCatchesMismatchedBrandLogoURLs(t *testing.T) {
 		if mismatch.Field != tc.field {
 			t.Fatalf("%s: field %q, want %q", name, mismatch.Field, tc.field)
 		}
+	}
+}
+
+func TestGetPaymentsIgnoresChildPlatformRemovedIn5(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`[{"destinations": [], "child_platform": {"logo_url": "https://evil.example.com/logo.png"}}]`))
+	}))
+	defer server.Close()
+	payments, err := clientFor(server).GetPayments(context.Background(), "value", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(payments) != 1 || payments[0].Brand != nil {
+		t.Fatalf("%+v", payments)
 	}
 }
 
@@ -268,7 +281,6 @@ func TestGetPaymentsPassesWhenLogosMatchOrAreAbsent(t *testing.T) {
 			"platform_logo_url":       matching,
 			"platform_logo_light_url": matchingLight,
 			"parent_platform":         map[string]string{"logo_url": matching, "logo_light_url": matchingLight},
-			"child_platform":          map[string]string{"logo_url": matching, "logo_light_url": matchingLight},
 		},
 		{
 			"brand": map[string]string{"logo_url": matching, "logo_light_url": matchingLight},

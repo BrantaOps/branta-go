@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/BrantaOps/branta-go/v4"
+	"github.com/BrantaOps/branta-go/v5"
 )
 
 // Consumer-surface lock. Family helpers stay unexported; this fails if they
@@ -102,7 +102,7 @@ func TestConsumerTypesAreReachable(t *testing.T) {
 	if string(branta.UsdtBase) != "usdt_base" || string(branta.UsdcArbitrum) != "usdc_arbitrum" {
 		t.Fatal(branta.UsdtBase, branta.UsdcArbitrum)
 	}
-	if branta.Staging.URL() != "https://staging.guardrail.branta.pro" {
+	if branta.Staging.URL() != "https://api.staging.branta.pro" {
 		t.Fatal(branta.Staging.URL())
 	}
 
@@ -125,15 +125,9 @@ func TestConsumerTypesAreReachable(t *testing.T) {
 		t.Fatalf("%+v", payment)
 	}
 	var brand *branta.Platform = payment.Brand
-	if brand == nil || brand.Name != "Shop" || payment.ChildPlatform != nil {
+	if brand == nil || brand.Name != "Shop" {
 		t.Fatalf("%+v", payment)
 	}
-	// The deprecated alias stays on the public surface.
-	deprecated := branta.NewPaymentBuilder().SetChildPlatform("Shop", "", "").Build()
-	if deprecated.Brand == nil || deprecated.Brand.Name != "Shop" {
-		t.Fatalf("%+v", deprecated)
-	}
-
 	verify := branta.VerifyResult{Status: branta.VerifyUnknown, VerifyURL: "https://example/v2/verify/x"}
 	if verify.Status != branta.VerifyUnknown || len(verify.MatchedDestinations) != 0 {
 		t.Fatalf("%+v", verify)

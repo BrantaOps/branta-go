@@ -76,9 +76,6 @@ func TestSetBrand(t *testing.T) {
 	if brand.LogoURL != "https://example.com/logo.png" || brand.LogoLightURL != "https://example.com/logo-light.png" {
 		t.Fatal("logos")
 	}
-	if payment.ChildPlatform != nil {
-		t.Fatal("SetBrand must not write the deprecated field")
-	}
 }
 
 func TestSetBrandWireBody(t *testing.T) {
@@ -92,25 +89,6 @@ func TestSetBrandWireBody(t *testing.T) {
 		t.Fatalf("got %v", obj)
 	}
 	if _, ok := obj["child_platform"]; ok {
-		t.Fatal("child_platform must never be sent")
-	}
-}
-
-func TestSetChildPlatformDelegatesToSetBrand(t *testing.T) {
-	viaBrand := NewPaymentBuilder().SetBrand("B", "https://example.com/l.png", "").Build()
-	viaChild := NewPaymentBuilder().SetChildPlatform("B", "https://example.com/l.png", "").Build()
-	if viaChild.Brand == nil || *viaChild.Brand != *viaBrand.Brand {
-		t.Fatalf("%+v", viaChild.Brand)
-	}
-	if viaChild.ChildPlatform != nil {
-		t.Fatal("alias must write Brand only")
-	}
-	a, _ := json.Marshal(viaBrand)
-	b, _ := json.Marshal(viaChild)
-	if string(a) != string(b) {
-		t.Fatalf("%s != %s", a, b)
-	}
-	if _, ok := wireObject(t, viaChild)["child_platform"]; ok {
 		t.Fatal("child_platform must never be sent")
 	}
 }

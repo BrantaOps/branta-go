@@ -17,11 +17,23 @@ const (
 func (e BrantaEnvironment) URL() string {
 	switch e {
 	case Production:
-		return "https://guardrail.branta.pro"
+		return "https://api.branta.pro"
 	case Localhost:
 		return "http://localhost:3000"
 	default:
-		return "https://staging.guardrail.branta.pro"
+		return "https://api.staging.branta.pro"
+	}
+}
+
+// label is the name used in messages: Production, Staging, or Localhost.
+func (e BrantaEnvironment) label() string {
+	switch e {
+	case Production:
+		return "Production"
+	case Localhost:
+		return "Localhost"
+	default:
+		return "Staging"
 	}
 }
 

@@ -15,7 +15,7 @@ import (
 // means the field is absent.
 const brandLookupFixture = "testdata/brand-lookups.json"
 
-const fixtureOrigin = "https://staging.guardrail.branta.pro"
+const fixtureOrigin = "https://api.staging.branta.pro"
 
 type brandExpectedPlatform struct {
 	Name         string  `json:"name"`
@@ -103,7 +103,7 @@ func TestVerifyOfASharedKeyBrandLookupExposesTheBrandAndTheParent(t *testing.T) 
 			}
 
 			// A lookup carries the brand as the platform, never as a separate brand.
-			if payment.Brand != nil || payment.ChildPlatform != nil { //nolint:staticcheck
+			if payment.Brand != nil {
 				t.Fatalf("brand %+v", payment)
 			}
 			if len(result.MatchedDestinations) != 1 ||

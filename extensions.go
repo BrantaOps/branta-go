@@ -156,3 +156,24 @@ func (o *orderedKeys) get(k string) (string, bool) {
 func (o *orderedKeys) empty() bool {
 	return o == nil || len(o.keys) == 0
 }
+
+// apiKeyPrefixes name the environment that issued a key: <prefix><64 hex>.
+var apiKeyPrefixes = []struct {
+	prefix      string
+	environment BrantaEnvironment
+}{
+	{"branta_live_", Production},
+	{"branta_staging_", Staging},
+	{"branta_dev_", Localhost},
+}
+
+// apiKeyEnvironment is the environment a key was issued for. It reports false
+// for a key with no recognized prefix, which are all keys issued before prefixes existed.
+func apiKeyEnvironment(apiKey string) (BrantaEnvironment, bool) {
+	for _, p := range apiKeyPrefixes {
+		if strings.HasPrefix(apiKey, p.prefix) {
+			return p.environment, true
+		}
+	}
+	return envUnset, false
+}

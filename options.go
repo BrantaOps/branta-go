@@ -1,5 +1,10 @@
 package branta
 
+import "time"
+
+// defaultTimeout is the wall-clock limit for each HTTP call when Timeout is not set.
+const defaultTimeout = 30 * time.Second
+
 // BrantaApiOptions is the service configuration, overridable per call.
 // A nil per-call pointer leaves the service defaults in place.
 // Environment zero means "unset" and does not override.
@@ -10,6 +15,11 @@ type BrantaApiOptions struct {
 	// with X-HMAC-Signature and X-HMAC-Timestamp. Needed when your platform has Require HMAC on.
 	// Server-side only. See https://developer.branta.pro/setup/receive/hmac-signing
 	HMACSecret string
+	// Timeout is the wall-clock limit for each HTTP call (Verify, AddPayment, IsAPIKeyValid).
+	// Zero or negative means 30 seconds. A lookup that times out is VerifyIncomplete. A post that
+	// times out returns an error. It applies to the service, not per call: set it in the options
+	// you pass to NewBrantaService. For a limit on one call, pass a context with a deadline.
+	Timeout time.Duration
 }
 
 // NewBrantaApiOptions returns options for environment with no API key or HMAC secret.
@@ -39,4 +49,24 @@ func (o BrantaApiOptions) GetHMACSecret(overrides *BrantaApiOptions) string {
 		return overrides.HMACSecret
 	}
 	return o.HMACSecret
+}
+
+func (o BrantaApiOptions) timeout() time.Duration {
+	if o.Timeout > 0 {
+		return o.Timeout
+	}
+	return defaultTimeout
+}
+
+// effectiveEnvironment is the environment a call goes to. Unset means staging,
+// the same as URL().
+func (o BrantaApiOptions) effectiveEnvironment(overrides *BrantaApiOptions) BrantaEnvironment {
+	environment := o.Environment
+	if overrides != nil && overrides.Environment != envUnset {
+		environment = overrides.Environment
+	}
+	if environment == envUnset {
+		return Staging
+	}
+	return environment
 }

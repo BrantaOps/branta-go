@@ -6,10 +6,10 @@ import (
 )
 
 func TestBaseURLsMatchReference(t *testing.T) {
-	if Staging.URL() != "https://staging.guardrail.branta.pro" {
+	if Staging.URL() != "https://api.staging.branta.pro" {
 		t.Fatalf("staging: %s", Staging.URL())
 	}
-	if Production.URL() != "https://guardrail.branta.pro" {
+	if Production.URL() != "https://api.branta.pro" {
 		t.Fatalf("production: %s", Production.URL())
 	}
 	if Localhost.URL() != "http://localhost:3000" {
@@ -18,7 +18,7 @@ func TestBaseURLsMatchReference(t *testing.T) {
 }
 
 func TestUnsetEnvironmentUsesStaging(t *testing.T) {
-	if BrantaEnvironment(0).URL() != "https://staging.guardrail.branta.pro" {
+	if BrantaEnvironment(0).URL() != "https://api.staging.branta.pro" {
 		t.Fatal("zero value")
 	}
 }

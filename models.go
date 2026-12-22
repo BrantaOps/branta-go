@@ -76,10 +76,8 @@ type Platform struct {
 // metadata, and Verify lifts it back after metadata decrypts.
 // ParentPlatform is deserialize-only: set by the server, never sent on a POST.
 // Brand is the payee a shared-key platform tags the payment with. It goes on
-// the wire as `brand`. The effective brand is Brand, else the deprecated
-// ChildPlatform. The SDK never sends `child_platform`. When it parses a
-// payment, it accepts `brand` or `child_platform` (`brand` wins) and sets both
-// fields to the same value.
+// the wire as `brand`. The SDK neither sends nor reads `child_platform`, which
+// was removed in 5.0.
 // TTL is seconds. Zero is unset and is left off the POST so Guardrail applies
 // its default. A posted 0 is stored for 30 seconds.
 type Payment struct {
@@ -93,40 +91,10 @@ type Payment struct {
 	PlatformLogoLightURL string        `json:"platform_logo_light_url,omitempty"`
 	ParentPlatform       *Platform     `json:"parent_platform,omitempty"`
 	Brand                *Platform     `json:"brand,omitempty"`
-	// ChildPlatform is the old name for Brand.
-	//
-	// Deprecated: Use Brand.
-	ChildPlatform       *Platform `json:"child_platform,omitempty"`
-	IsMetadataDecrypted bool      `json:"-"`
+	IsMetadataDecrypted  bool          `json:"-"`
 }
 
-// effectiveBrand is Brand when set, otherwise the deprecated ChildPlatform.
-func (p Payment) effectiveBrand() *Platform {
-	if p.Brand != nil {
-		return p.Brand
-	}
-	return p.ChildPlatform
-}
-
-// UnmarshalJSON accepts `brand` or the deprecated `child_platform` (`brand`
-// wins) and sets Brand and ChildPlatform to independent copies of the same value.
-func (p *Payment) UnmarshalJSON(data []byte) error {
-	type paymentAlias Payment
-	var raw paymentAlias
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
-	}
-	*p = Payment(raw)
-	p.Brand, p.ChildPlatform = nil, nil
-	if brand := Payment(raw).effectiveBrand(); brand != nil {
-		b, c := *brand, *brand
-		p.Brand, p.ChildPlatform = &b, &c
-	}
-	return nil
-}
-
-// MarshalJSON omits description and parent_platform. It sends the effective
-// brand as `brand` and never sends `child_platform`.
+// MarshalJSON omits description and parent_platform. It sends the brand as `brand`.
 func (p Payment) MarshalJSON() ([]byte, error) {
 	type paymentWire struct {
 		Destinations         []Destination `json:"destinations"`
@@ -150,7 +118,7 @@ func (p Payment) MarshalJSON() ([]byte, error) {
 		Platform:             p.Platform,
 		PlatformLogoURL:      p.PlatformLogoURL,
 		PlatformLogoLightURL: p.PlatformLogoLightURL,
-		Brand:                p.effectiveBrand(),
+		Brand:                p.Brand,
 	})
 }
 
