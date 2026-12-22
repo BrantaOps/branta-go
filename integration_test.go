@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/BrantaOps/branta-go/v4"
+	"github.com/BrantaOps/branta-go/v5"
 )
 
 func skipIntegration(t *testing.T) {
@@ -286,7 +286,7 @@ func onlyStagingPayment(t *testing.T, uri string) branta.Payment {
 func TestStagingBrandWithALogoIsTheMainCardWithBrantaAsTheParent(t *testing.T) {
 	payment := onlyStagingPayment(t, stagingBrandWithLogo)
 	if payment.Platform != "Acme Coffee" ||
-		!strings.HasPrefix(payment.PlatformLogoURL, "https://staging.guardrail.branta.pro/") ||
+		!strings.HasPrefix(payment.PlatformLogoURL, "https://api.staging.branta.pro/") ||
 		payment.PlatformLogoLightURL != "" ||
 		payment.ParentPlatform == nil || payment.ParentPlatform.Name != "Branta" {
 		t.Fatalf("%+v", payment)

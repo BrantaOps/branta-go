@@ -11,7 +11,7 @@ func TestOverrideWinsOverDefaultFieldByField(t *testing.T) {
 	over := NewBrantaApiOptions(Production)
 	over.APIKey = "child-key"
 
-	if got := defaultOpts.GetBaseURL(&over); got != "https://guardrail.branta.pro" {
+	if got := defaultOpts.GetBaseURL(&over); got != "https://api.branta.pro" {
 		t.Fatalf("base url: %s", got)
 	}
 	if got := defaultOpts.GetAPIKey(&over); got != "child-key" {
@@ -25,14 +25,14 @@ func TestOverrideWinsOverDefaultFieldByField(t *testing.T) {
 func TestZeroEnvironmentDoesNotOverride(t *testing.T) {
 	defaultOpts := NewBrantaApiOptions(Production)
 	over := &BrantaApiOptions{APIKey: "child-key"}
-	if got := defaultOpts.GetBaseURL(over); got != "https://guardrail.branta.pro" {
+	if got := defaultOpts.GetBaseURL(over); got != "https://api.branta.pro" {
 		t.Fatalf("base url: %s", got)
 	}
 }
 
 func TestNilOverridesFallBackEntirelyToDefault(t *testing.T) {
 	defaultOpts := NewBrantaApiOptions(Staging)
-	if got := defaultOpts.GetBaseURL(nil); got != "https://staging.guardrail.branta.pro" {
+	if got := defaultOpts.GetBaseURL(nil); got != "https://api.staging.branta.pro" {
 		t.Fatalf("base url: %s", got)
 	}
 	if defaultOpts.GetAPIKey(nil) != "" {

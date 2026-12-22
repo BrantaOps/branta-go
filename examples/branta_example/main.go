@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/BrantaOps/branta-go/v4"
+	"github.com/BrantaOps/branta-go/v5"
 )
 
 func main() {

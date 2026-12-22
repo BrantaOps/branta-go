@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-12-22
+
+Upgrading from 4.x: see [Upgrading from 4.x](README.md#upgrading-from-4x).
+
+### Changed
+- **Breaking:** the module path is now `github.com/BrantaOps/branta-go/v5`, as Go requires for a major version. Change your imports from `/v4` to `/v5`.
+- `Production` and `Staging` now point at the API hostnames, `https://api.branta.pro` and `https://api.staging.branta.pro`, instead of `guardrail.branta.pro` and `staging.guardrail.branta.pro`. The API is the same, so nothing changes for callers except the host that `VerifyURL` and hosted logo URLs carry. If you sign requests yourself, sign the host you send to. The old hosts keep serving the API, so an older SDK version keeps working.
+
+### Added
+- The SDK checks the API key's environment prefix (`branta_live_`, `branta_staging_`, `branta_dev_`) against the configured `Environment`. A mismatch makes `AddPayment` return `*APIKeyWrongEnvironmentError` (`errors.Is(err, ErrAPIKeyWrongEnvironment)`, `Reason()` of `api_key_wrong_environment`) before any request, and `IsAPIKeyValid` return `false` without a request. The message names both environments and never contains the key. Keys with no recognized prefix, which are all keys issued before prefixes existed, are not checked. `Verify` does not use a key and is unchanged. An unset `Environment` counts as staging, as it does for the URL.
+- `Timeout` in `BrantaApiOptions` sets the wall-clock limit for each HTTP call. The default is still 30 seconds, and zero or negative means the default. A lookup that times out is `VerifyIncomplete`. A post that times out returns an error.
+
+### Removed
+- **Breaking:** `PaymentBuilder.SetChildPlatform` and `Payment.ChildPlatform`, deprecated since `brand` was added in 4.5.0. Use `SetBrand` and `Payment.Brand`.
+- The SDK no longer reads `child_platform` from a response. Only `brand` is read. A response that still carries `child_platform` has it ignored, so it is not exposed on `Payment` and its logo URLs are not checked. The SDK has not sent `child_platform` since 4.5.0.
+
 ## [4.8.0] - 2026-12-07
 
 ### Added

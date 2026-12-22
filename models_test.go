@@ -170,27 +170,14 @@ func wireObject(t *testing.T, payment Payment) map[string]any {
 	return obj
 }
 
-func TestDeprecatedChildPlatformFieldSerializesAsBrand(t *testing.T) {
-	obj := wireObject(t, Payment{ChildPlatform: &Platform{Name: "Old", LogoURL: "https://example.com/l.png"}})
+func TestBrandSerializesAsBrand(t *testing.T) {
+	obj := wireObject(t, Payment{Brand: &Platform{Name: "Acme", LogoURL: "https://example.com/l.png"}})
 	brand, ok := obj["brand"].(map[string]any)
-	if !ok || brand["name"] != "Old" || brand["logo_url"] != "https://example.com/l.png" {
+	if !ok || brand["name"] != "Acme" || brand["logo_url"] != "https://example.com/l.png" {
 		t.Fatalf("got %v", obj)
 	}
 	if _, ok := brand["logo_light_url"]; ok {
 		t.Fatal("empty logo_light_url must be omitted")
-	}
-	if _, ok := obj["child_platform"]; ok {
-		t.Fatal("child_platform must never be sent")
-	}
-}
-
-func TestBrandWinsOverChildPlatformOnSerialize(t *testing.T) {
-	obj := wireObject(t, Payment{
-		Brand:         &Platform{Name: "New"},
-		ChildPlatform: &Platform{Name: "Old"},
-	})
-	if obj["brand"].(map[string]any)["name"] != "New" {
-		t.Fatalf("got %v", obj)
 	}
 	if _, ok := obj["child_platform"]; ok {
 		t.Fatal("child_platform must never be sent")
@@ -215,34 +202,25 @@ func TestPaymentParsesBrand(t *testing.T) {
 	if payment.Brand == nil || payment.Brand.Name != "B" || payment.Brand.LogoURL != "u" {
 		t.Fatalf("%+v", payment.Brand)
 	}
-	if payment.ChildPlatform == nil || *payment.ChildPlatform != *payment.Brand {
-		t.Fatalf("deprecated field must mirror brand: %+v", payment.ChildPlatform)
-	}
-	if payment.ChildPlatform == payment.Brand {
-		t.Fatal("mirror must be an independent copy")
-	}
 }
 
-func TestPaymentParsesChildPlatformAlias(t *testing.T) {
+func TestPaymentIgnoresChildPlatformRemovedIn5(t *testing.T) {
 	var payment Payment
 	if err := json.Unmarshal([]byte(`{"destinations": [], "child_platform": {"name": "C", "logo_light_url": "ul"}}`), &payment); err != nil {
 		t.Fatal(err)
 	}
-	if payment.Brand == nil || payment.Brand.Name != "C" || payment.Brand.LogoLightURL != "ul" {
-		t.Fatalf("%+v", payment.Brand)
-	}
-	if payment.ChildPlatform == nil || *payment.ChildPlatform != *payment.Brand {
-		t.Fatalf("%+v", payment.ChildPlatform)
+	if payment.Brand != nil {
+		t.Fatalf("child_platform must not be read: %+v", payment.Brand)
 	}
 }
 
-func TestPaymentParsesBothBrandWins(t *testing.T) {
+func TestPaymentParsesBothBrandIsUsed(t *testing.T) {
 	var payment Payment
 	if err := json.Unmarshal([]byte(`{"destinations": [], "brand": {"name": "B"}, "child_platform": {"name": "C"}}`), &payment); err != nil {
 		t.Fatal(err)
 	}
-	if payment.Brand.Name != "B" || payment.ChildPlatform.Name != "B" {
-		t.Fatalf("%+v %+v", payment.Brand, payment.ChildPlatform)
+	if payment.Brand == nil || payment.Brand.Name != "B" {
+		t.Fatalf("%+v", payment.Brand)
 	}
 }
 
@@ -251,7 +229,7 @@ func TestPaymentParsesNeitherBrand(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"destinations": [], "platform": "P"}`), &payment); err != nil {
 		t.Fatal(err)
 	}
-	if payment.Brand != nil || payment.ChildPlatform != nil || payment.Platform != "P" {
+	if payment.Brand != nil || payment.Platform != "P" {
 		t.Fatalf("%+v", payment)
 	}
 }

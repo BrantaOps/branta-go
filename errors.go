@@ -14,6 +14,9 @@ var (
 
 	ErrEncryptedDataTooShort = fmt.Errorf("invalid encrypted data: too short")
 
+	// ErrAPIKeyWrongEnvironment matches an APIKeyWrongEnvironmentError with errors.Is.
+	ErrAPIKeyWrongEnvironment = fmt.Errorf("api key issued for another environment")
+
 	errTampered = fmt.Errorf("tampered")
 
 	errIncomplete = fmt.Errorf("incomplete")
@@ -79,3 +82,32 @@ func (e *DecryptionError) Error() string {
 }
 
 func (e *DecryptionError) Unwrap() error { return e.Err }
+
+// ReasonAPIKeyWrongEnvironment is the stable name of APIKeyWrongEnvironmentError,
+// the same in every Branta SDK.
+const ReasonAPIKeyWrongEnvironment = "api_key_wrong_environment"
+
+// APIKeyWrongEnvironmentError is returned by AddPayment when the API key was
+// issued for a different environment than the one the SDK is set to. Nothing
+// was sent. IsAPIKeyValid reports false in this case instead of returning it.
+// Keys with no recognized prefix, which are all keys issued before prefixes
+// existed, are not checked.
+type APIKeyWrongEnvironmentError struct {
+	// KeyEnvironment is the environment the key was issued for.
+	KeyEnvironment BrantaEnvironment
+	// Environment is the environment the SDK is set to.
+	Environment BrantaEnvironment
+}
+
+func (e *APIKeyWrongEnvironmentError) Error() string {
+	return fmt.Sprintf("This API key was issued for %s but the SDK is set to %s. Use a %s key, or change the environment.",
+		e.KeyEnvironment.label(), e.Environment.label(), e.Environment.label())
+}
+
+// Reason returns ReasonAPIKeyWrongEnvironment.
+func (e *APIKeyWrongEnvironmentError) Reason() string { return ReasonAPIKeyWrongEnvironment }
+
+// Is makes errors.Is(err, ErrAPIKeyWrongEnvironment) true.
+func (e *APIKeyWrongEnvironmentError) Is(target error) bool {
+	return target == ErrAPIKeyWrongEnvironment
+}

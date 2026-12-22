@@ -19,7 +19,7 @@ import (
 // sdkVersion is this SDK's released version, sent as `X-Branta-SDK: go/<sdkVersion>`
 // on the payment POST. Go has no version file, so it must be updated at release
 // time to match the `vX.Y.Z` git tag (without the `v`).
-const sdkVersion = "4.8.0"
+const sdkVersion = "5.0.0"
 
 // sdkHeaderValue is the value of the X-Branta-SDK header.
 const sdkHeaderValue = "go/" + sdkVersion
@@ -41,10 +41,11 @@ type BrantaClient struct {
 }
 
 // NewBrantaClient constructs a client with the given default options.
-// The HTTP client uses a 30s timeout so hung networks become Incomplete on Verify.
+// The HTTP client times out after defaultOptions.Timeout, or 30s when that is
+// zero or negative, so hung networks become Incomplete on Verify.
 func NewBrantaClient(defaultOptions BrantaApiOptions) *BrantaClient {
 	return &BrantaClient{
-		http:           &http.Client{Timeout: 30 * time.Second},
+		http:           &http.Client{Timeout: defaultOptions.timeout()},
 		defaultOptions: defaultOptions,
 	}
 }
@@ -69,6 +70,24 @@ func (c *BrantaClient) resolveAPIKey(options *BrantaApiOptions) (string, error) 
 		return "", ErrUnauthorized
 	}
 	return key, nil
+}
+
+// checkAPIKeyEnvironment returns an error when apiKey was issued for another
+// environment than the one the request goes to. Keys with no recognized prefix
+// are not checked. It does nothing when a test points the client at a local server.
+func (c *BrantaClient) checkAPIKeyEnvironment(apiKey string, options *BrantaApiOptions) error {
+	if c.baseURLOverride != "" {
+		return nil
+	}
+	keyEnvironment, ok := apiKeyEnvironment(apiKey)
+	if !ok {
+		return nil
+	}
+	environment := c.defaultOptions.effectiveEnvironment(options)
+	if keyEnvironment == environment {
+		return nil
+	}
+	return &APIKeyWrongEnvironmentError{KeyEnvironment: keyEnvironment, Environment: environment}
 }
 
 func (c *BrantaClient) hmacHeaders(baseURL, jsonBody string, options *BrantaApiOptions) (signature, timestamp string, ok bool) {
@@ -117,7 +136,7 @@ func (c *BrantaClient) verifyLogoURLs(baseURL string, payments []Payment) error 
 				return err
 			}
 		}
-		if brand := p.effectiveBrand(); brand != nil {
+		if brand := p.Brand; brand != nil {
 			if err := check(brand.LogoURL, "brand.logo_url"); err != nil {
 				return err
 			}
@@ -203,6 +222,9 @@ func (c *BrantaClient) PostPayment(ctx context.Context, payment Payment, options
 	if err != nil {
 		return nil, err
 	}
+	if err := c.checkAPIKeyEnvironment(apiKey, options); err != nil {
+		return nil, err
+	}
 	jsonBody, err := json.Marshal(payment)
 	if err != nil {
 		return nil, err
@@ -249,6 +271,10 @@ func (c *BrantaClient) IsAPIKeyValid(ctx context.Context, options *BrantaApiOpti
 	apiKey, err := c.resolveAPIKey(options)
 	if err != nil {
 		return false, err
+	}
+	// A key issued for another environment is not valid here. Skip the request.
+	if c.checkAPIKeyEnvironment(apiKey, options) != nil {
+		return false, nil
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/v2/api-keys/health-check", nil)
 	if err != nil {

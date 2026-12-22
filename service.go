@@ -503,10 +503,9 @@ func copyPayment(p Payment) Payment {
 		pp := *p.ParentPlatform
 		out.ParentPlatform = &pp
 	}
-	out.Brand, out.ChildPlatform = nil, nil
-	if brand := p.effectiveBrand(); brand != nil {
-		b, c := *brand, *brand
-		out.Brand, out.ChildPlatform = &b, &c
+	if p.Brand != nil {
+		b := *p.Brand
+		out.Brand = &b
 	}
 	return out
 }
