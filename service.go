@@ -133,20 +133,16 @@ func toVerifyResult(payments []Payment, verifyURL string) VerifyResult {
 // Verify parses a scanned QR or pasted text and looks it up.
 func (s *BrantaService) Verify(ctx context.Context, input string, options *BrantaApiOptions) (VerifyResult, error) {
 	parser := NewQRParser(input)
-	lookup := parser.OnChainEncryptionText
-	if lookup == "" {
-		lookup, _ = parser.Destination()
-	}
 
 	result, err := s.verifyParsed(ctx, parser, options)
 	if err == nil {
 		return result, nil
 	}
 	if errors.Is(err, errTampered) {
-		return VerifyResult{Status: VerifyTampered, VerifyURL: s.buildVerifyURL(options, lookup, nil)}, nil
+		return VerifyResult{Status: VerifyTampered, VerifyURL: s.unresolvedVerifyURL(parser, options)}, nil
 	}
 	if errors.Is(err, errIncomplete) {
-		return VerifyResult{Status: VerifyIncomplete, VerifyURL: s.buildVerifyURL(options, lookup, nil)}, nil
+		return VerifyResult{Status: VerifyIncomplete, VerifyURL: s.unresolvedVerifyURL(parser, options)}, nil
 	}
 	return VerifyResult{}, err
 }
@@ -157,13 +153,8 @@ func (s *BrantaService) verifyParsed(ctx context.Context, parser QRParser, optio
 		return VerifyResult{}, err
 	}
 
-	lookup := parser.OnChainEncryptionText
-	if lookup == "" {
-		lookup, _ = parser.Destination()
-	}
-
 	if parser.HasUnverifiableInstruction {
-		return VerifyResult{Status: VerifyUnknown, VerifyURL: s.buildVerifyURL(options, lookup, nil)}, nil
+		return VerifyResult{Status: VerifyUnknown, VerifyURL: s.unresolvedVerifyURL(parser, options)}, nil
 	}
 
 	if parser.IsOnChainZk() {
@@ -174,7 +165,7 @@ func (s *BrantaService) verifyParsed(ctx context.Context, parser QRParser, optio
 			}
 		}
 		if expectedOnChainAddress == "" && len(additionalValues) == 0 {
-			return VerifyResult{Status: VerifyUnknown, VerifyURL: s.buildVerifyURL(options, lookup, nil)}, nil
+			return VerifyResult{Status: VerifyUnknown, VerifyURL: s.unresolvedVerifyURL(parser, options)}, nil
 		}
 		payments, verifyURL, err := s.lookupByBrantaID(
 			ctx,
@@ -193,7 +184,7 @@ func (s *BrantaService) verifyParsed(ctx context.Context, parser QRParser, optio
 
 	destination, _ := parser.Destination()
 	if DerivedKeyType(destination) == "" {
-		return VerifyResult{Status: VerifyUnknown, VerifyURL: s.buildVerifyURL(options, destination, nil)}, nil
+		return VerifyResult{Status: VerifyUnknown, VerifyURL: s.unresolvedVerifyURL(parser, options)}, nil
 	}
 
 	payments, verifyURL, err := s.lookupByDerivedKey(ctx, destination, options)
@@ -249,7 +240,7 @@ func (s *BrantaService) lookupByBrantaID(
 
 func (s *BrantaService) lookupByDerivedKey(ctx context.Context, destinationValue string, options *BrantaApiOptions) ([]Payment, string, error) {
 	normalized := strings.ToLower(destinationValue)
-	lookupValue, err := s.aes.Encrypt(normalized, ToNormalizedHash(normalized), true)
+	lookupValue, err := s.derivedLookupValue(normalized)
 	if err != nil {
 		return nil, "", err
 	}
@@ -271,6 +262,31 @@ func (s *BrantaService) lookupByDerivedKey(ctx context.Context, destinationValue
 		}
 	}
 	return bound, s.buildVerifyURL(options, lookupValue, keys), nil
+}
+
+// derivedLookupValue is the encrypted form of a lowercased derived-key destination.
+func (s *BrantaService) derivedLookupValue(normalized string) (string, error) {
+	return s.aes.Encrypt(normalized, ToNormalizedHash(normalized), true)
+}
+
+// unresolvedVerifyURL is the link for a result that did not come back from a
+// lookup. It carries branta_id or an encrypted value, never a readable
+// destination, because opening the link sends its path to Branta. It is empty
+// when there is neither.
+func (s *BrantaService) unresolvedVerifyURL(parser QRParser, options *BrantaApiOptions) string {
+	if parser.OnChainEncryptionText != "" {
+		return s.buildVerifyURL(options, parser.OnChainEncryptionText, nil)
+	}
+	destination, _ := parser.Destination()
+	if DerivedKeyType(destination) == "" {
+		return ""
+	}
+	lookupValue, err := s.derivedLookupValue(strings.ToLower(destination))
+	if err != nil {
+		// A missing link is better than a readable one, and the status still stands.
+		return ""
+	}
+	return s.buildVerifyURL(options, lookupValue, nil)
 }
 
 // AddPayment encrypts a copy of payment and posts that copy.
