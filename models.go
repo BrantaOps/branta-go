@@ -124,7 +124,8 @@ func (p Payment) MarshalJSON() ([]byte, error) {
 
 // VerifyResult is what Verify returns. Payments and MatchedDestinations are
 // set only for VerifyMatch. MatchedDestinations are the decrypted secret-key
-// or derived-key rails that bound the scan (token is on Type).
+// or derived-key rails that bound the scan (token is on Type). VerifyURL never
+// holds a readable destination, and is empty when there is nothing safe to link.
 type VerifyResult struct {
 	Status              VerifyStatus
 	Payments            []Payment

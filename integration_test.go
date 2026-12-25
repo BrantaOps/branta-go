@@ -28,8 +28,12 @@ func check(t *testing.T, environment branta.BrantaEnvironment, qr string, status
 	t.Helper()
 	skipIntegration(t)
 	result, err := service(environment).Verify(context.Background(), qr, nil)
-	if err != nil || result.Status != status || result.VerifyURL == "" {
+	if err != nil || result.Status != status {
 		t.Fatalf("%s: %+v %v", status, result, err)
+	}
+	// An unknown scan with nothing encrypted to link has an empty VerifyURL.
+	if status != branta.VerifyUnknown && result.VerifyURL == "" {
+		t.Fatalf("%s: no verify URL: %+v", status, result)
 	}
 	if status == branta.VerifyMatch && len(result.Payments) == 0 {
 		t.Fatalf("match has no payments: %s", result.VerifyURL)

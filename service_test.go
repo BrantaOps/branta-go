@@ -104,8 +104,115 @@ func TestBareAddressIsUnknownWithoutLookup(t *testing.T) {
 	if err != nil || result.Status != VerifyUnknown || len(client.getCalls) != 0 {
 		t.Fatalf("%+v %v calls=%v", result, err, client.getCalls)
 	}
-	if !strings.Contains(result.VerifyURL, "/v2/verify/"+addr) || strings.Contains(result.VerifyURL, "#") {
+	if result.VerifyURL != "" {
 		t.Fatal(result.VerifyURL)
+	}
+}
+
+func TestResultsWithNothingEncryptedHaveNoVerifyURL(t *testing.T) {
+	client := &mockClient{}
+	for _, input := range []string{
+		addr,
+		"bitcoin:" + addr,
+		"0x1111111111111111111111111111111111111111",
+		"not a payment",
+		"",
+		"bitcoin:" + addr + "?lno=lno1qqexample",
+		"bitcoin:?lightning=" + invoice,
+		// Not bound, so branta_id is not read and the whole URI is the destination.
+		"ethereum:0x1111111111111111111111111111111111111111?branta_id=cipher-id&branta_secret=the-secret",
+	} {
+		result, err := svc(client, nil, nil).Verify(context.Background(), input, nil)
+		if err != nil || result.Status != VerifyUnknown || result.VerifyURL != "" {
+			t.Fatalf("%q: %+v %v", input, result, err)
+		}
+	}
+	if len(client.getCalls) != 0 {
+		t.Fatal(client.getCalls)
+	}
+}
+
+func encryptedLink(t *testing.T, value string) string {
+	t.Helper()
+	lowered := strings.ToLower(value)
+	ciphertext, err := Encrypt(lowered, ToNormalizedHash(lowered), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "http://localhost:3000/v2/verify/" + pathEscape(ciphertext)
+}
+
+func TestIncompleteDerivedKeyLookupLinksTheEncryptedValue(t *testing.T) {
+	client := &mockClient{getFn: func(string) ([]Payment, error) {
+		return nil, errIncomplete
+	}}
+	service := NewBrantaServiceWithDeps(NewBrantaApiOptions(Localhost), client, AESEncryptionService{}, &mockSecrets{})
+	result, err := service.Verify(context.Background(), "lightning:"+strings.ToUpper(invoice), nil)
+	if err != nil || result.Status != VerifyIncomplete {
+		t.Fatalf("%+v %v", result, err)
+	}
+	want := encryptedLink(t, invoice)
+	if result.VerifyURL != want {
+		t.Fatalf("got %s, want %s", result.VerifyURL, want)
+	}
+	// The link holds the same value the lookup sent.
+	if len(client.getCalls) != 1 || !strings.HasSuffix(want, "/"+pathEscape(client.getCalls[0])) {
+		t.Fatal(client.getCalls)
+	}
+}
+
+func TestUnverifiableInstructionWithInvoiceLinksTheEncryptedValue(t *testing.T) {
+	client := &mockClient{}
+	service := NewBrantaServiceWithDeps(NewBrantaApiOptions(Localhost), client, AESEncryptionService{}, &mockSecrets{})
+	result, err := service.Verify(context.Background(), "lightning:"+invoice+"?lno=lno1qqq", nil)
+	if err != nil || result.Status != VerifyUnknown || len(client.getCalls) != 0 {
+		t.Fatalf("%+v %v calls=%v", result, err, client.getCalls)
+	}
+	if want := encryptedLink(t, invoice); result.VerifyURL != want {
+		t.Fatalf("got %s, want %s", result.VerifyURL, want)
+	}
+}
+
+func TestEncryptionFailureLeavesVerifyURLEmpty(t *testing.T) {
+	client := &mockClient{}
+	aes := &mockAES{encryptFn: func(string, string, bool) (string, error) {
+		return "", errors.New("encryption is not available")
+	}}
+	result, err := svc(client, aes, nil).Verify(context.Background(), "lightning:"+invoice+"?lno=lno1qqq", nil)
+	if err != nil || result.Status != VerifyUnknown || result.VerifyURL != "" {
+		t.Fatalf("%+v %v", result, err)
+	}
+}
+
+func TestEncryptionFailureKeepsTheStatusOfAFailedLookup(t *testing.T) {
+	// The lookup encrypts once and then fails. Only the link's encryption fails.
+	calls := 0
+	aes := &mockAES{encryptFn: func(string, string, bool) (string, error) {
+		calls++
+		if calls == 1 {
+			return "cipher", nil
+		}
+		return "", errors.New("encryption is not available")
+	}}
+	client := &mockClient{getFn: func(string) ([]Payment, error) {
+		return nil, errIncomplete
+	}}
+	result, err := svc(client, aes, nil).Verify(context.Background(), invoice, nil)
+	if err != nil || result.Status != VerifyIncomplete || result.VerifyURL != "" {
+		t.Fatalf("%+v %v", result, err)
+	}
+}
+
+func TestUnresolvedResultsPreferBrantaID(t *testing.T) {
+	for _, input := range []string{
+		"bitcoin:" + addr + "?branta_id=cipher-id",
+		"bitcoin:?branta_id=cipher-id&branta_secret=the-secret",
+		"lightning:" + invoice + "?lno=lno1qqq&branta_id=cipher-id",
+	} {
+		result, err := svc(nil, nil, nil).Verify(context.Background(), input, nil)
+		if err != nil || result.VerifyURL != "http://localhost:3000/v2/verify/cipher-id" {
+			t.Fatalf("%q: %+v %v", input, result, err)
+		}
 	}
 }
 
@@ -154,7 +261,7 @@ func TestBolt11DifferentPlaintextIsTampered(t *testing.T) {
 	if err != nil || result.Status != VerifyTampered || result.Payments != nil {
 		t.Fatalf("%+v %v", result, err)
 	}
-	if result.VerifyURL != "http://localhost:3000/v2/verify/"+invoice {
+	if result.VerifyURL != "http://localhost:3000/v2/verify/"+pathEscape("enc:"+invoice) {
 		t.Fatal(result.VerifyURL)
 	}
 }
@@ -326,7 +433,7 @@ func TestServerErrorIsIncomplete(t *testing.T) {
 	if err != nil || result.Status != VerifyIncomplete {
 		t.Fatalf("%+v %v", result, err)
 	}
-	if result.VerifyURL != "http://localhost:3000/v2/verify/"+invoice {
+	if result.VerifyURL != "http://localhost:3000/v2/verify/"+pathEscape("enc:"+invoice) {
 		t.Fatal(result.VerifyURL)
 	}
 }
